@@ -63,6 +63,7 @@ object HudOverlay {
             WorldScanner.lookTarget?.let { drawLookCard(g, mc, theme, it, w, h) } ?: run { cardTargetId = -1 }
             drawAlertArrows(g, mc, theme, w, h)
             drawHuntBadge(g, mc, theme)
+            Mascot.render(g, w, h)
         }
         drawBattleSummary(g, mc, theme, w)
         g.pose().popPose()

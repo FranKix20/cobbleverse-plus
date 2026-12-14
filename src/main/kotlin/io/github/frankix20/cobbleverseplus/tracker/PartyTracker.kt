@@ -7,6 +7,7 @@ import io.github.frankix20.cobbleverseplus.config.Journal
 import io.github.frankix20.cobbleverseplus.config.StatsStore
 import io.github.frankix20.cobbleverseplus.ui.Icons
 import io.github.frankix20.cobbleverseplus.fx.Effects
+import io.github.frankix20.cobbleverseplus.hud.Mascot
 import io.github.frankix20.cobbleverseplus.ui.CvpToasts
 import io.github.frankix20.cobbleverseplus.ui.theme.Themes
 import io.github.frankix20.cobbleverseplus.ui.theme.TypePalette
@@ -100,9 +101,18 @@ object PartyTracker {
     }
 
     private fun onCaptured(mc: Minecraft, m: MonView) {
+        Mascot.cheer(3500L)
+        val wishId = m.speciesId.lowercase().filter { it.isLetterOrDigit() }
+        if (wishId in StatsStore.stats.wishlist) {
+            StatsStore.update { wishlist.remove(wishId) }
+            CvpToasts.show(
+                Component.translatable("cobbleverseplus.wish.fulfilled"), Component.literal(m.species),
+                Themes.current().gold, durationMs = 6000L, icon = Icons.stack("minecraft:nether_star"), special = true,
+            )
+        }
         StatsStore.update {
             captures++
-            if (m.shiny) shinyGallery.add(0, "${m.species}|${System.currentTimeMillis()}|${m.primaryType ?: ""}")
+            if (m.shiny) shinyGallery.add(0, "${m.speciesId.lowercase()}|${m.species}|${System.currentTimeMillis()}|${m.primaryType ?: ""}")
         }
         Journal.add(if (m.shiny) "shiny_capture" else "capture", "${m.species} · Nv. ${m.level}", m.primaryType)
         if (!ConfigManager.config.captureCelebration) return
@@ -127,6 +137,7 @@ object PartyTracker {
     }
 
     private fun onLevelUp(mc: Minecraft, prev: MonView, m: MonView) {
+        Mascot.cheer()
         StatsStore.update { levelUps += (m.level - prev.level) }
         if (!ConfigManager.config.levelUpAlerts) return
         mc.player?.let { Effects.spiral(it, TypePalette.color(m.primaryType)) }
@@ -142,6 +153,7 @@ object PartyTracker {
     }
 
     private fun onEvolved(mc: Minecraft, prev: MonView, m: MonView) {
+        Mascot.cheer(4000L)
         StatsStore.update { evolutions++ }
         Journal.add("evolution", "${prev.species} → ${m.species}", m.primaryType)
         if (!ConfigManager.config.levelUpAlerts) return

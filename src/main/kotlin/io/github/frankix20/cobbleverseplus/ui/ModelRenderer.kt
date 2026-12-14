@@ -65,15 +65,24 @@ object ModelRenderer {
         yawDeg: Float = 35f, partialTicks: Float = 0f,
     ): Boolean {
         if (disabled || pokemon == null) return false
+        val renderable = try { Reflect.call(pokemon, "asRenderablePokemon") } catch (_: Throwable) { null }
+        if (renderable == null) {
+            lastError = "asRenderablePokemon no disponible"
+            return false
+        }
+        return drawRenderable(g, renderable, key, x, y, size, yawDeg, partialTicks)
+    }
+
+    /** Igual que [draw] pero con un RenderablePokemon ya construido (vitrina, deseos). */
+    fun drawRenderable(
+        g: GuiGraphics, renderable: Any?, key: String, x: Float, y: Float, size: Float,
+        yawDeg: Float = 35f, partialTicks: Float = 0f,
+    ): Boolean {
+        if (disabled || renderable == null) return false
         resolve()
         val m = method ?: return false
         val sc = stateClass ?: return false
         try {
-            val renderable = Reflect.call(pokemon, "asRenderablePokemon") ?: run {
-                lastError = "asRenderablePokemon no disponible"
-                disabled = true
-                return false
-            }
             val state = states.getOrPut(key) { sc.getDeclaredConstructor().newInstance() }
 
             g.flush()

@@ -1,8 +1,10 @@
 package io.github.frankix20.cobbleverseplus.ui.theme
 
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
+import io.github.frankix20.cobbleverseplus.tracker.PartyTracker
+import io.github.frankix20.cobbleverseplus.ui.Colors
 
-enum class ThemeStyle { ARCADE, ELEGANT }
+enum class ThemeStyle { ARCADE, ELEGANT, RETRO, NEON, TYPE }
 
 /** Todos los colores en ARGB. Ningún módulo usa colores sueltos: todo sale de aquí o de TypePalette. */
 data class Theme(
@@ -66,14 +68,81 @@ object Themes {
         bouncy = false,
     )
 
+    /** Game Boy: cuatro tonos de verde, esquinas rectas. */
+    private val RETRO = Theme(
+        style = ThemeStyle.RETRO,
+        panelBg = 0xF20F380F.toInt(),
+        panelBgAlt = 0xF2306230.toInt(),
+        header = 0xFF8BAC0F.toInt(),
+        headerEnd = 0xFF306230.toInt(),
+        border = 0xFF9BBC0F.toInt(),
+        borderWidth = 2,
+        radius = 0,
+        highlight = 0x40CADC9F,
+        text = 0xFFCADC9F.toInt(),
+        textDim = 0xFF8BAC0F.toInt(),
+        accent = 0xFF9BBC0F.toInt(),
+        accent2 = 0xFFCADC9F.toInt(),
+        gold = 0xFFE0F8D0.toInt(),
+        titleScale = 1.5f,
+        animMs = 160L,
+        bouncy = false,
+    )
+
+    /** Neón: negro profundo con magenta y cian brillantes. */
+    private val NEON = Theme(
+        style = ThemeStyle.NEON,
+        panelBg = 0xF20A0A14.toInt(),
+        panelBgAlt = 0xF2141428.toInt(),
+        header = 0xFFFF00E5.toInt(),
+        headerEnd = 0xFF00B8FF.toInt(),
+        border = 0xFF00F0FF.toInt(),
+        borderWidth = 1,
+        radius = 2,
+        highlight = 0x60FF00E5,
+        text = 0xFFFFFFFF.toInt(),
+        textDim = 0xFF9AA4FF.toInt(),
+        accent = 0xFFFF2BD6.toInt(),
+        accent2 = 0xFF00F0FF.toInt(),
+        gold = 0xFFFFF200.toInt(),
+        titleScale = 1.5f,
+        animMs = 240L,
+        bouncy = true,
+    )
+
+    /** Tema "Tipo": se tiñe con el color del tipo de tu líder. */
+    private fun typeTheme(type: String?): Theme {
+        val c = TypePalette.arcadeColor(type) ?: ARCADE.accent
+        return ARCADE.copy(
+            style = ThemeStyle.TYPE,
+            panelBg = Colors.mix(0xEE12101C.toInt(), c, 0.12f) or (0xEE shl 24),
+            panelBgAlt = Colors.mix(0xF0201C30.toInt(), c, 0.22f) or (0xF0 shl 24),
+            header = c,
+            headerEnd = Colors.darken(c, 0.45f),
+            border = Colors.mix(c, 0xFFFFFFFF.toInt(), 0.25f),
+            accent = c,
+            accent2 = Colors.mix(c, 0xFFFFFFFF.toInt(), 0.45f),
+            textDim = Colors.mix(0xFFC9C9D9.toInt(), c, 0.3f),
+        )
+    }
+
     private var cachedRevision = -1
+    private var cachedLeadType: String? = null
     private var cached: Theme = ARCADE
 
     fun current(): Theme {
         val rev = ConfigManager.revision
-        if (rev != cachedRevision) {
-            val cfg = ConfigManager.config
-            var t = if (cfg.theme == ThemeStyle.ELEGANT) ELEGANT else ARCADE
+        val cfg = ConfigManager.config
+        val leadType = if (cfg.theme == ThemeStyle.TYPE) PartyTracker.lead()?.primaryType else null
+        if (rev != cachedRevision || leadType != cachedLeadType) {
+            cachedLeadType = leadType
+            var t = when (cfg.theme) {
+                ThemeStyle.ELEGANT -> ELEGANT
+                ThemeStyle.RETRO -> RETRO
+                ThemeStyle.NEON -> NEON
+                ThemeStyle.TYPE -> typeTheme(leadType)
+                else -> ARCADE
+            }
             if (cfg.highContrast) {
                 t = t.copy(
                     panelBg = 0xF5000000.toInt(),
@@ -111,10 +180,16 @@ object TypePalette {
         "dark" to 0xFF6A5D55, "steel" to 0xFF9DA7B5, "fairy" to 0xFFD493BF,
     ).mapValues { it.value.toInt() }
 
+    fun arcadeColor(type: String?): Int? = type?.lowercase()?.let { ARCADE[it] }
+
     fun color(type: String?): Int {
         val theme = Themes.current()
         val key = type?.lowercase() ?: return theme.border
-        val map = if (theme.style == ThemeStyle.ARCADE) ARCADE else ELEGANT
-        return map[key] ?: theme.border
+        return when (theme.style) {
+            ThemeStyle.ELEGANT -> ELEGANT[key]
+            // Retro: colores de tipo llevados hacia la paleta verde
+            ThemeStyle.RETRO -> ELEGANT[key]?.let { Colors.mix(it, 0xFF8BAC0F.toInt(), 0.55f) }
+            else -> ARCADE[key]
+        } ?: theme.border
     }
 }

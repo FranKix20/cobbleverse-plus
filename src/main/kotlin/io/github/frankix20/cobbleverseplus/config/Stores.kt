@@ -69,6 +69,8 @@ class CvpStats {
     /** Especies que el mod vio en tu equipo (claves "cobblemon:especie"), complementan la Pokédex. */
     var caughtSpecies: MutableList<String> = ArrayList()
     var seenSpecies: MutableList<String> = ArrayList()
+    /** Lista de deseos: ids de especie en minúsculas. */
+    var wishlist: MutableList<String> = ArrayList()
 }
 
 object StatsStore {

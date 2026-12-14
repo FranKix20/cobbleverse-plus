@@ -36,6 +36,8 @@ class CvpConfig {
     var medalCelebration: Boolean = true
     var hubBackground: Boolean = true
     var uiSounds: Boolean = true
+    var mascot: Boolean = true
+    var mascotCorner: Int = 0 // 0 abajo-der, 1 abajo-izq, 2 arriba-der, 3 arriba-izq
 
     // Sonido
     var alertSounds: Boolean = true
@@ -51,6 +53,7 @@ class CvpConfig {
         if (theme == null) theme = ThemeStyle.ARCADE
         hudScale = hudScale.coerceIn(0.5f, 2.0f)
         particleBudget = particleBudget.coerceIn(0, 2)
+        mascotCorner = mascotCorner.coerceIn(0, 3)
     }
 }
 

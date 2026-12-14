@@ -87,6 +87,19 @@ object WorldScanner {
                     if (cfg.alertArrow) alerts += RareAlert(m, "hunt", theme.accent2, System.currentTimeMillis() + 20_000L)
                     continue
                 }
+                val wishId = m.speciesId.lowercase().filter { it.isLetterOrDigit() }
+                if (wishId in StatsStore.stats.wishlist && !(m.shiny && cfg.alertShiny)) {
+                    alerted += uuid
+                    val dist = mc.player!!.distanceTo(m.entity).toInt()
+                    CvpToasts.show(
+                        Component.translatable("cobbleverseplus.alert.wish"),
+                        Component.translatable("cobbleverseplus.alert.body", m.species, m.level, dist),
+                        theme.gold, durationMs = 7000L, sound = false, icon = Icons.stack("minecraft:nether_star"), special = true,
+                    )
+                    Effects.sound(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.5f, 0.8f)
+                    if (cfg.alertArrow) alerts += RareAlert(m, "hunt", theme.gold, System.currentTimeMillis() + 20_000L)
+                    continue
+                }
             }
             if (!cfg.rareAlerts) continue
             if (uuid in alerted) continue

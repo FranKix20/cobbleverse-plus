@@ -82,6 +82,7 @@ object BattleTracker {
             if (parts.isNotEmpty()) lines += SummaryLine(m.species, m.primaryType, parts.joinToString("  "))
         }
         summary = if (lines.isEmpty()) null else BattleSummary(lines, now)
+        if (lines.isNotEmpty()) io.github.frankix20.cobbleverseplus.hud.Mascot.cheer()
     }
 
     fun clearSummary() {

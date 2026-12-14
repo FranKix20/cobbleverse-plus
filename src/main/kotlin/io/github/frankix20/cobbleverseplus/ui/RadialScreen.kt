@@ -88,7 +88,20 @@ class RadialScreen : Screen(Component.translatable("cobbleverseplus.radial.title
                     Themes.current().accent2, icon = ItemStack(Items.SPYGLASS),
                 )
             }
-        } else if (target != null) {
+        }
+        if (looking != null) {
+            val wishId = looking.speciesId.lowercase().filter { it.isLetterOrDigit() }
+            if (wishId !in StatsStore.stats.wishlist) {
+                entries += Entry(Component.translatable("cobbleverseplus.radial.wish", looking.species), ItemStack(Items.NETHER_STAR), 0, false) {
+                    StatsStore.update { wishlist.add(wishId) }
+                    CvpToasts.show(
+                        Component.translatable("cobbleverseplus.wish.added"), Component.literal(looking.species),
+                        Themes.current().gold, icon = ItemStack(Items.NETHER_STAR),
+                    )
+                }
+            }
+        }
+        if (target != null && (looking == null || looking.speciesId.equals(target, ignoreCase = true))) {
             entries += Entry(Component.translatable("cobbleverseplus.hunt.stop"), ItemStack(Items.BARRIER), 0, false) {
                 StatsStore.update { huntTarget = null }
             }
