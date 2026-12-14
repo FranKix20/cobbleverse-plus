@@ -64,7 +64,9 @@ object HudOverlay {
             drawAlertArrows(g, mc, theme, w, h)
             drawHuntBadge(g, mc, theme)
             Mascot.render(g, w, h)
+            drawHealArrow(g, mc, theme, w, h)
         }
+        BattleAssistant.renderHud(g, w, h)
         drawBattleSummary(g, mc, theme, w)
         g.pose().popPose()
 
@@ -94,6 +96,8 @@ object HudOverlay {
         var cardH = 34
         if (lead != null) cardH += 14
         if (ball != null) cardH += 18
+        val evLine = cfg.evHelper && m.evYield.isNotEmpty()
+        if (evLine) cardH += 12
         val x = w / 2 + 14
         val y = h / 2 + 6 + ((1f - t) * 6).toInt()
         val accent = if (m.shiny) theme.gold else TypePalette.color(m.primaryType)
@@ -149,6 +153,19 @@ object HudOverlay {
             g.drawString(font, dl, dx, ly + 2, effColor(defense, theme, good = false), true)
             g.drawString(font, d, dx - 3 - font.width(d), ly + 2, theme.textDim, false)
             ly += 14
+        }
+
+        // EVs que da al derrotarlo (y si sirven para la meta de tu líder)
+        if (evLine) {
+            val goal = lead?.uuid?.let { StatsStore.stats.evGoals[it] }
+            val parts = m.evYield.entries.joinToString("  ") { (s, v) -> "+$v ${Component.translatable("cobbleverseplus.stat.$s").string}" }
+            g.drawString(font, Component.translatable("cobbleverseplus.look.evs", parts), x + 7, ly + 1, theme.accent2, false)
+            if (goal != null && lead != null) {
+                val useful = m.evYield.keys.any { s -> (lead.evs[s] ?: 0) < (goal[s] ?: 0) }
+                val tag = Component.translatable(if (useful) "cobbleverseplus.look.ev_useful" else "cobbleverseplus.look.ev_not").string
+                g.drawString(font, tag, x + cardW - 7 - font.width(tag), ly + 1, if (useful) 0xFF4ADE80.toInt() else theme.textDim, true)
+            }
+            ly += 12
         }
 
         // Poké Ball recomendada
@@ -216,6 +233,37 @@ object HudOverlay {
         Draw.panel(g, 4, 4, w, 20, theme, theme.accent2, 1f)
         Icons.item(g, Icons.stack("minecraft:spyglass"), 7f, 6f, 1f)
         g.drawString(font, label, 25, 10, theme.text, true)
+    }
+
+    /** Flecha hacia el último lugar donde curaste al equipo, mientras todo el equipo esté debilitado. */
+    private fun drawHealArrow(g: GuiGraphics, mc: Minecraft, theme: Theme, w: Int, h: Int) {
+        if (!ConfigManager.config.healReturn || !PartyTracker.teamDown) return
+        val player = mc.player ?: return
+        val parts = StatsStore.stats.lastHeal?.split('|') ?: return
+        if (parts.size < 4) return
+        val dim = mc.level?.dimension()?.location()?.toString() ?: return
+        if (parts[0] != dim) return
+        val tx = parts[1].toDoubleOrNull() ?: return
+        val tz = parts[3].toDoubleOrNull() ?: return
+        val dx = tx + 0.5 - player.x
+        val dz = tz + 0.5 - player.z
+        val dist = kotlin.math.sqrt(dx * dx + dz * dz).toInt()
+        val rel = Mth.wrapDegrees(Math.toDegrees(atan2(-dx, dz)).toFloat() - player.yRot)
+        val rad = Math.toRadians(rel.toDouble())
+        val radius = 58f
+        val ax = w / 2f + (sin(rad) * radius).toFloat()
+        val ay = h / 2f - (cos(rad) * radius).toFloat()
+        val font = mc.font
+        val color = 0xFFF472B6.toInt()
+        val pulse = if (theme.animMs > 0L) 0.6f + 0.4f * Anim.pulse(800L) else 1f
+        g.pose().pushPose()
+        g.pose().translate(ax, ay, 0f)
+        g.pose().mulPose(Axis.ZP.rotationDegrees(rel))
+        g.pose().scale(1.6f, 1.6f, 1f)
+        g.drawString(font, "▲", -font.width("▲") / 2, -4, Colors.withAlpha(color, pulse), true)
+        g.pose().popPose()
+        val label = Component.translatable("cobbleverseplus.heal.arrow", dist).string
+        g.drawString(font, label, (ax - font.width(label) / 2f).toInt(), (ay + 8).toInt(), color, true)
     }
 
     // ---------------------------------------------------------------- Resumen de combate

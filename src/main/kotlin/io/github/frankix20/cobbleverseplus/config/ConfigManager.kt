@@ -37,6 +37,9 @@ class CvpConfig {
     var hubBackground: Boolean = true
     var uiSounds: Boolean = true
     var mascot: Boolean = true
+    var battleAssistant: Boolean = true
+    var evHelper: Boolean = true
+    var healReturn: Boolean = true
     var mascotCorner: Int = 0 // 0 abajo-der, 1 abajo-izq, 2 arriba-der, 3 arriba-izq
 
     // Sonido

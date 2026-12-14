@@ -46,6 +46,8 @@ object CobbleversePlusClient : ClientModInitializer {
         TooltipHandler.register()
         ProgressTracker.register()
         InventoryOverlay.register()
+        io.github.frankix20.cobbleverseplus.hud.BattleAssistant.register()
+        io.github.frankix20.cobbleverseplus.ui.SessionTracker.register()
 
         ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
             if (ConfigManager.config.lastSeenVersion != version) {

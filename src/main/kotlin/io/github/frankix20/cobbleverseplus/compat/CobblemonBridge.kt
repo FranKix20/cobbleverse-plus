@@ -69,6 +69,7 @@ data class WorldMonView(
     val secondaryType: String?,
     val labels: Set<String>,
     val speciesKey: String?,
+    val evYield: Map<String, Int> = emptyMap(),
 ) {
     val types: List<String> get() = listOfNotNull(primaryType, secondaryType)
     val gender: String? get() = when {
@@ -93,6 +94,27 @@ object CobblemonBridge {
     val loaded: Boolean by lazy { FabricLoader.getInstance().isModLoaded("cobblemon") }
 
     private fun client(): Any? = if (loaded) Reflect.kotlinObject(CLIENT) else null
+
+    /** Objeto ClientBattle actual (o null fuera de combate). */
+    fun battleObject(): Any? = Reflect.get(client(), "battle")
+
+    /** Convierte un Pokemon de Cobblemon en MonView (para el PC y el planificador). */
+    fun viewOf(p: Any): MonView? = try { view(p) } catch (_: Throwable) { null }
+
+    /** Pokémon del PC que el cliente conoce (solo si abriste el PC en esta sesión). */
+    fun pcPokemon(): List<Any> = safe {
+        val storage = Reflect.get(client(), "storage", "clientStorage", "storageManager") ?: return@safe emptyList()
+        val stores = Reflect.get(storage, "pcStores") as? Map<*, *> ?: return@safe emptyList()
+        val out = ArrayList<Any>()
+        for (pc in stores.values) {
+            val boxes = Reflect.asList(Reflect.get(pc, "boxes")) ?: continue
+            for (box in boxes) {
+                val slots = Reflect.asList(Reflect.get(box, "slots")) ?: Reflect.asList(box) ?: continue
+                slots.filterNotNull().forEach { out += it }
+            }
+        }
+        out
+    } ?: emptyList()
 
     // ------------------------------------------------------------------ Equipo
 
@@ -379,6 +401,7 @@ object CobblemonBridge {
             secondaryType = typeName(Reflect.get(p, "secondaryType") ?: Reflect.get(species, "secondaryType")),
             labels = labels(species),
             speciesKey = Reflect.get(species, "resourceIdentifier")?.toString(),
+            evYield = stats(Reflect.get(Reflect.get(p, "form"), "evYield") ?: Reflect.get(species, "evYield")).filterValues { it > 0 },
         )
     }
 

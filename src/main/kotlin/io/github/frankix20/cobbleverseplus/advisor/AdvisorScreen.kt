@@ -3,7 +3,9 @@ package io.github.frankix20.cobbleverseplus.advisor
 import io.github.frankix20.cobbleverseplus.compat.MonView
 import io.github.frankix20.cobbleverseplus.data.Natures
 import io.github.frankix20.cobbleverseplus.data.Stats
+import io.github.frankix20.cobbleverseplus.config.StatsStore
 import io.github.frankix20.cobbleverseplus.tracker.PartyTracker
+import io.github.frankix20.cobbleverseplus.ui.CvpToasts
 import io.github.frankix20.cobbleverseplus.ui.Anim
 import io.github.frankix20.cobbleverseplus.ui.Colors
 import io.github.frankix20.cobbleverseplus.ui.Draw
@@ -59,6 +61,28 @@ class AdvisorScreen(private val parent: Screen?, private var slot: Int = 0) :
             )
         }
         addRenderableWidget(ThemedButton(px + pw - 24, py + 6, 16, 14, labelProvider = { Component.literal("×") }, onClick = { onClose() }))
+        addRenderableWidget(
+            ThemedButton(
+                px + 8, py + ph - 24, 92, 16,
+                labelProvider = {
+                    val a = advice
+                    val set = a?.mon?.uuid?.let { StatsStore.stats.evGoals[it] } == a?.evTarget
+                    Component.translatable(if (a != null && set) "cobbleverseplus.advisor.ev_goal_set" else "cobbleverseplus.advisor.ev_goal")
+                },
+                accentProvider = { Themes.current().accent2 },
+                onClick = {
+                    val a = advice
+                    val id = a?.mon?.uuid
+                    if (a != null && id != null) {
+                        StatsStore.update { evGoals[id] = a.evTarget.toMutableMap() }
+                        CvpToasts.show(
+                            Component.translatable("cobbleverseplus.advisor.ev_goal_set"), Component.literal(a.mon.species),
+                            Themes.current().accent2, icon = Icons.stack("cobblemon:power_anklet"),
+                        )
+                    }
+                },
+            )
+        )
         if (advice == null) select(slot)
     }
 

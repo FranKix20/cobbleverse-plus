@@ -48,6 +48,11 @@ object DataProbe {
                         run(Minecraft.getInstance(), announce = true)
                         1
                     })
+                    .then(ClientCommandManager.literal("session").executes {
+                        val mc = Minecraft.getInstance()
+                        mc.tell { mc.setScreen(io.github.frankix20.cobbleverseplus.ui.SessionScreen(null)) }
+                        1
+                    })
                     .then(ClientCommandManager.literal("hub").executes {
                         val mc = Minecraft.getInstance()
                         mc.tell { mc.setScreen(HubScreen(null)) }

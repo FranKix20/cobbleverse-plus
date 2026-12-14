@@ -106,6 +106,9 @@ class RadialScreen : Screen(Component.translatable("cobbleverseplus.radial.title
                 StatsStore.update { huntTarget = null }
             }
         }
+        entries += Entry(Component.translatable("cobbleverseplus.session.title"), ItemStack(Items.CLOCK), 0, false) {
+            mc.setScreen(SessionScreen(null))
+        }
         shortcut("key.lumymon.access_pc", "cobbleverseplus.radial.pc", Items.ENDER_CHEST)
         shortcut("key.cobblemon.summary", "cobbleverseplus.radial.summary", Items.BOOK)
         shortcut("gui.xaero_open_map", "cobbleverseplus.radial.map", Items.FILLED_MAP)

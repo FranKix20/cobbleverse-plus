@@ -71,6 +71,10 @@ class CvpStats {
     var seenSpecies: MutableList<String> = ArrayList()
     /** Lista de deseos: ids de especie en minúsculas. */
     var wishlist: MutableList<String> = ArrayList()
+    /** Metas de EVs por Pokémon (uuid -> estadística -> objetivo). */
+    var evGoals: MutableMap<String, MutableMap<String, Int>> = HashMap()
+    /** Último lugar donde se curó el equipo: "dimensión|x|y|z". */
+    var lastHeal: String? = null
 }
 
 object StatsStore {

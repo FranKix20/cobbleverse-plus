@@ -14,6 +14,7 @@ import io.github.frankix20.cobbleverseplus.data.Achievements
 import io.github.frankix20.cobbleverseplus.data.Natures
 import io.github.frankix20.cobbleverseplus.data.Stats
 import io.github.frankix20.cobbleverseplus.data.TypeChart
+import io.github.frankix20.cobbleverseplus.hud.HudOverlay
 import io.github.frankix20.cobbleverseplus.tracker.PartyTracker
 import io.github.frankix20.cobbleverseplus.tracker.ProgressTracker
 import io.github.frankix20.cobbleverseplus.ui.theme.ThemeStyle
@@ -41,6 +42,7 @@ enum class HubTab(val key: String, val icon: String) {
     COMPARE("compare", "minecraft:lectern"),
     EVOLUTIONS("evolutions", "cobblemon:thunder_stone"),
     COVERAGE("coverage", "minecraft:shield"),
+    GYM("gym", "minecraft:bell"),
     WISHLIST("wishlist", "minecraft:nether_star"),
     SHOWCASE("showcase", "minecraft:amethyst_shard"),
     MEDALS("medals", "minecraft:gold_ingot"),
@@ -86,6 +88,7 @@ class HubScreen(
     private var compareA = 0
     private var compareB = 1
     private var wishInput = ""
+    private var gymType = "fire"
     private var wishBox: EditBox? = null
     private var evoCache: List<List<EvoPath>> = emptyList()
     private var evoCacheAt = 0L
@@ -260,6 +263,9 @@ class HubScreen(
             { particleBudget = (particleBudget + 1) % 3 }),
         Setting("hub_background", { onOff(it.hubBackground) }, { hubBackground = !hubBackground }),
         Setting("mascot", { onOff(it.mascot) }, { mascot = !mascot }),
+        Setting("battle_assistant", { onOff(it.battleAssistant) }, { battleAssistant = !battleAssistant }),
+        Setting("ev_helper", { onOff(it.evHelper) }, { evHelper = !evHelper }),
+        Setting("heal_return", { onOff(it.healReturn) }, { healReturn = !healReturn }),
         Setting("mascot_corner", { Component.translatable("cobbleverseplus.corner.${it.mascotCorner}") }, { mascotCorner = (mascotCorner + 1) % 4 }),
         Setting("ui_sounds", { onOff(it.uiSounds) }, { uiSounds = !uiSounds }),
         Setting("sounds", { onOff(it.alertSounds) }, { alertSounds = !alertSounds }),
@@ -374,6 +380,7 @@ class HubScreen(
             HubTab.WISHLIST -> drawWishlist(g)
             HubTab.SHOWCASE -> drawShowcase(g)
             HubTab.COVERAGE -> drawCoverage(g)
+            HubTab.GYM -> drawGym(g)
             HubTab.MEDALS -> drawMedals(g)
             HubTab.TRAINER -> drawTrainer(g)
             HubTab.JOURNAL -> drawJournal(g)
@@ -522,7 +529,12 @@ class HubScreen(
             val hovered = p.getOrNull(i) != null && hovering(r[0], r[1], r[2], r[3])
             drawCard(g, r[0], r[1] + ((1f - ri) * 12).toInt(), r[2], r[3], p.getOrNull(i), i, hovered, ri)
         }
-        g.drawString(font, Component.translatable("cobbleverseplus.team.hint"), cx, py + ph - 18, Themes.current().textDim, false)
+        if (ModelRenderer.failed) {
+            val msg = Component.translatable("cobbleverseplus.models.failed", ModelRenderer.error ?: "?").string
+            g.drawString(font, font.plainSubstrByWidth(msg, cw), cx, py + ph - 18, 0xFFFB923C.toInt(), false)
+        } else {
+            g.drawString(font, Component.translatable("cobbleverseplus.team.hint"), cx, py + ph - 18, Themes.current().textDim, false)
+        }
     }
 
     private fun drawCard(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, mon: MonView?, slot: Int, hovered: Boolean, alpha: Float) {
@@ -588,6 +600,17 @@ class HubScreen(
 
     override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
         if (super.mouseClicked(mouseX, mouseY, button)) return true
+        if (tab == HubTab.GYM && button == 0) {
+            val my = mouseY - offset
+            TypeChart.TYPES.forEachIndexed { i, t ->
+                val x = cx + i * 20
+                if (mouseX >= x && mouseX < x + 18 && my >= cy + 10 && my < cy + 28) {
+                    gymType = t
+                    tabSwitchAt = Anim.now()
+                    return true
+                }
+            }
+        }
         if (tab == HubTab.TEAM && selected < 0 && button == 0) {
             val p = party ?: return false
             val my = mouseY - offset
@@ -711,7 +734,9 @@ class HubScreen(
             val v = mon.evs[s] ?: 0
             val grow = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(detailSince + 200L + i * 50L, 400L)) else 1f
             g.drawString(font, stat(s), rx + 7, ry, theme.text, false)
-            Draw.bar(g, rx + 50, ry + 2, rw - 86, 5, v / 252f * grow, v / 252f * grow, theme.accent)
+            val goal = mon.uuid?.let { StatsStore.stats.evGoals[it]?.get(s) }
+            val done = goal != null && v >= goal && goal > 0
+            Draw.bar(g, rx + 50, ry + 2, rw - 86, 5, v / 252f * grow, (goal ?: v) / 252f, if (done) 0xFF4ADE80.toInt() else theme.accent)
             g.drawString(font, "$v", rx + rw - 7 - font.width("$v"), ry, theme.text, false)
             ry += 11
         }
@@ -1064,6 +1089,80 @@ class HubScreen(
             return true
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
+    }
+
+    // ================================================================== Gimnasio
+
+    private data class GymPick(val mon: MonView, val inParty: Boolean, val offense: Float, val defense: Float, val score: Float)
+
+    private var gymCache: Pair<String, List<GymPick>>? = null
+    private var gymCacheAt = 0L
+
+    private fun gymPicks(): List<GymPick> {
+        val now = Anim.now()
+        val cached = gymCache
+        if (cached != null && cached.first == gymType && now - gymCacheAt < 3000L) return cached.second
+        val party = party?.filterNotNull().orEmpty()
+        val pc = CobblemonBridge.pcPokemon().mapNotNull { CobblemonBridge.viewOf(it) }
+        val all = party.map { it to true } + pc.filter { p -> party.none { it.uuid == p.uuid } }.map { it to false }
+        val maxLevel = maxOf(1, all.maxOfOrNull { it.first.level } ?: 1)
+        val picks = all.map { (m, inParty) ->
+            val attacks = m.moves.mapNotNull { it.type }.ifEmpty { m.types }
+            val off = TypeChart.best(attacks, listOf(gymType))
+            val def = TypeChart.multiplier(gymType, m.types)
+            val levelFactor = 0.5f + 0.5f * (m.level / maxLevel.toFloat())
+            GymPick(m, inParty, off, def, off / maxOf(def, 0.25f) * levelFactor)
+        }.sortedByDescending { it.score }.take(6)
+        gymCache = gymType to picks
+        gymCacheAt = now
+        return picks
+    }
+
+    private fun drawGym(g: GuiGraphics) {
+        val theme = Themes.current()
+        g.drawString(font, Component.translatable("cobbleverseplus.gym.pick"), cx, cy, theme.textDim, false)
+        TypeChart.TYPES.forEachIndexed { i, t ->
+            val x = cx + i * 20
+            val sel = t == gymType
+            val hov = hovering(x, cy + 10, 18, 18)
+            val s = if (sel) 18 else if (hov) 16 else 14
+            val o = (18 - s) / 2
+            Draw.roundedRect(g, x + o, cy + 10 + o, s, s, 2, if (sel) TypePalette.color(t) else Colors.withAlpha(TypePalette.color(t), 0.55f))
+            Icons.type(g, t, x + 5, cy + 15)
+            if (sel) Draw.roundedBorder(g, x, cy + 10, 18, 18, 2, 1, 0xFFFFFFFF.toInt())
+        }
+        val title = Component.translatable("cobbleverseplus.gym.title", typeName(gymType)).string
+        g.drawString(font, title, cx, cy + 34, TypePalette.color(gymType), true)
+
+        val picks = gymPicks()
+        if (picks.isEmpty()) return centered(g, "cobbleverseplus.team.unavailable")
+        val rowH = minOf(28, (ch - 70) / 6)
+        var y = cy + 46
+        for ((i, p) in picks.withIndex()) {
+            val r = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(tabSwitchAt + i * 50L, 260L)) else 1f
+            val x = cx + ((1f - r) * 16).toInt()
+            val m = p.mon
+            Draw.roundedRect(g, x, y, cw, rowH - 3, 3, theme.panelBgAlt)
+            g.fill(x, y, x + 3, y + rowH - 3, TypePalette.color(m.primaryType))
+            g.enableScissor(x + 4, y, x + 30, y + rowH - 3)
+            ModelRenderer.draw(g, m.raw, (m.uuid ?: "g$i") + "#gym", (x + 17).toFloat(), (y + rowH - 5).toFloat(), 18f, 35f)
+            g.disableScissor()
+            g.drawString(font, font.plainSubstrByWidth(m.species, 90), x + 34, y + 3, theme.text, true)
+            val where = Component.translatable(if (p.inParty) "cobbleverseplus.gym.party" else "cobbleverseplus.gym.pc").string
+            g.drawString(font, "Nv. ${m.level} · $where", x + 34, y + 13, theme.textDim, false)
+            var tx = x + 130
+            for (t in m.types) tx += Icons.typeChip(g, tx, y + 7, t, compact = true) + 2
+            val offT = Component.translatable("cobbleverseplus.gym.hits", TypeChart.label(p.offense)).string
+            val defT = Component.translatable("cobbleverseplus.gym.takes", TypeChart.label(p.defense)).string
+            g.drawString(font, offT, x + 165, y + 7, HudOverlay.effColor(p.offense, theme, good = true), true)
+            g.drawString(font, defT, x + 165 + font.width(offT) + 8, y + 7, HudOverlay.effColor(p.defense, theme, good = false), true)
+            val best = picks.first().score.coerceAtLeast(0.01f)
+            Draw.bar(g, x + cw - 50, y + 9, 44, 4, (p.score / best) * r, p.score / best, theme.gold)
+            y += rowH
+        }
+        if (CobblemonBridge.pcPokemon().isEmpty()) {
+            g.drawString(font, Component.translatable("cobbleverseplus.gym.open_pc"), cx, py + ph - 18, theme.textDim, false)
+        }
     }
 
     // ================================================================== Comparador

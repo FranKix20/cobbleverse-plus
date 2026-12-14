@@ -50,6 +50,11 @@ object InventoryOverlay {
     private var openedAt = 0L
 
     private const val PANEL_W = 104
+    private const val STRIP_W = 14
+
+    /** 0 = plegado, 1 = desplegado. Se anima según si el mouse está encima. */
+    private var panelOpen = 0f
+    private var lastFrame = 0L
 
     fun register() {
         ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
@@ -63,6 +68,7 @@ object InventoryOverlay {
             }
             if (screen is InventoryScreen) {
                 openedAt = Anim.now()
+                panelOpen = 0f
                 addWidgets(screen)
                 ScreenMouseEvents.allowMouseClick(screen).register { s, mx, my, button ->
                     !(button == 0 && clickPanel(s as InventoryScreen, mx, my))
@@ -88,14 +94,14 @@ object InventoryOverlay {
                 Triple<String, String, () -> Unit>("advisor", "minecraft:enchanted_book", { openScreen(AdvisorScreen(screen, 0)) }),
             )
             defs.forEachIndexed { i, (key, icon, action) ->
-                val b = ThemedButton(0, 0, 22, 20, labelProvider = { Component.empty() }, icon = Icons.stack(icon), onClick = action)
+                val b = ThemedButton(0, 0, 20, 18, labelProvider = { Component.empty() }, icon = Icons.stack(icon), onClick = action)
                 b.setTooltip(Tooltip.create(Component.translatable("cobbleverseplus.inv.tab.$key")))
                 buttons.add(b)
                 tabs += b to i
             }
             Filter.entries.forEachIndexed { i, f ->
                 val b = ThemedButton(
-                    0, 0, 20, 20, labelProvider = { Component.empty() },
+                    0, 0, 20, 18, labelProvider = { Component.empty() },
                     accentProvider = { f.color }, selected = { filter == f }, icon = Icons.stack(f.icon),
                     onClick = { filter = if (filter == f) null else f },
                 )
@@ -120,12 +126,12 @@ object InventoryOverlay {
         val top = a.cvpTopPos()
         val width = a.cvpImageWidth()
         for ((b, i) in w.tabs) {
-            b.x = left + i * 24
-            b.y = top - 22
+            b.x = left + i * 22
+            b.y = top - 20
         }
         for ((b, i) in w.chips) {
             b.x = left + width - (w.chips.size - i) * 21
-            b.y = top - 22
+            b.y = top - 20
         }
     }
 
@@ -139,7 +145,7 @@ object InventoryOverlay {
 
         if (screen is InventoryScreen) {
             layout(screen)
-            if (cfg.inventoryPanel && left - PANEL_W - 4 > 2) drawPartyPanel(g, left - PANEL_W - 4, top, a.cvpImageHeight(), mouseX, mouseY)
+            if (cfg.inventoryPanel && left - PANEL_W - 4 > 2) drawPartyPanel(g, left, top, a.cvpImageHeight(), mouseX, mouseY)
             drawSlotHighlights(screen, g, left, top)
         }
 
@@ -198,12 +204,44 @@ object InventoryOverlay {
 
     // ---------------------------------------------------------------- Panel del equipo
 
-    private fun drawPartyPanel(g: GuiGraphics, x: Int, y: Int, h: Int, mouseX: Int, mouseY: Int) {
+    /**
+     * Panel del equipo plegable: en reposo es solo una pestaña delgada junto al inventario;
+     * al pasar el mouse se despliega deslizándose desde detrás del inventario.
+     */
+    private fun drawPartyPanel(g: GuiGraphics, left: Int, y: Int, h: Int, mouseX: Int, mouseY: Int) {
         val theme = Themes.current()
         val font = Minecraft.getInstance().font
-        val t = Anim.easeOutCubic(Anim.progress(openedAt, theme.animMs))
-        val px = x + ((1f - t) * 12).toInt()
-        Draw.panel(g, px, y, PANEL_W, h, theme, theme.border, t, headerHeight = 16)
+        val now = Anim.now()
+        val dt = if (lastFrame == 0L) 16L else (now - lastFrame).coerceIn(0L, 100L)
+        lastFrame = now
+
+        val stripX = left - STRIP_W
+        val stripY = y + 6
+        val stripH = 38
+        val openX = left - 4 - PANEL_W
+        val overStrip = mouseX in stripX until left && mouseY in stripY until stripY + stripH
+        val overPanel = panelOpen > 0.3f && mouseX in openX until left && mouseY in y until y + h
+        val target = if (overStrip || overPanel) 1f else 0f
+        panelOpen += (target - panelOpen) * Anim.smoothing(dt, if (theme.animMs == 0L) 0f else 60f)
+        if (panelOpen < 0.01f) panelOpen = 0f
+
+        // Pestaña (se desvanece al abrir)
+        val stripAlpha = 1f - panelOpen
+        if (stripAlpha > 0.05f) {
+            Draw.roundedRect(g, stripX, stripY, STRIP_W + 2, stripH, theme.radius, Colors.withAlpha(theme.panelBgAlt, stripAlpha))
+            Draw.roundedBorder(g, stripX, stripY, STRIP_W + 2, stripH, theme.radius, 1, Colors.withAlpha(theme.border, stripAlpha))
+            if (stripAlpha > 0.5f) {
+                Icons.item(g, Icons.stack("cobblemon:poke_ball"), (stripX + 2).toFloat(), (stripY + 5).toFloat(), 0.65f)
+                val pulse = if (theme.animMs > 0L) 0.5f + 0.5f * Anim.pulse(1400L) else 1f
+                g.drawString(font, "›", stripX + 5, stripY + 22, Colors.withAlpha(theme.accent, pulse), true)
+            }
+        }
+        if (panelOpen <= 0f) return
+
+        // Panel que sale desde detrás del inventario
+        val px = left - 4 - (PANEL_W * Anim.easeOutCubic(panelOpen)).toInt()
+        g.enableScissor(0, y - 4, left - 2, y + h + 4)
+        Draw.panel(g, px, y, PANEL_W, h, theme, theme.border, panelOpen, headerHeight = 16)
         g.drawString(font, Component.translatable("cobbleverseplus.inv.team"), px + 7, y + 4, theme.text, true)
 
         val party = PartyTracker.current
@@ -215,7 +253,7 @@ object InventoryOverlay {
                 ry += 20
                 continue
             }
-            val hovered = mouseX in px + 4 until px + PANEL_W - 4 && mouseY in ry until ry + 18
+            val hovered = panelOpen > 0.9f && mouseX in px + 4 until px + PANEL_W - 4 && mouseY in ry until ry + 18
             Draw.roundedRect(g, px + 4, ry, PANEL_W - 8, 18, 2, if (hovered) Colors.mix(theme.panelBgAlt, TypePalette.color(m.primaryType), 0.35f) else theme.panelBgAlt)
             m.primaryType?.let { Icons.typeChip(g, px + 6, ry + 1, it, compact = true) }
             val name = (if (m.shiny) "★" else "") + m.species
@@ -230,12 +268,12 @@ object InventoryOverlay {
         val balls = LinkedHashMap<String, Pair<ItemStack, Int>>()
         Minecraft.getInstance().player?.inventory?.let { inv ->
             for (i in 0 until 36) {
-                val s = inv.getItem(i)
-                if (s.isEmpty) continue
-                val id = BuiltInRegistries.ITEM.getKey(s.item)
+                val st = inv.getItem(i)
+                if (st.isEmpty) continue
+                val id = BuiltInRegistries.ITEM.getKey(st.item)
                 if (id.namespace != "cobblemon" || !ItemData.isBall(id.path)) continue
                 val prev = balls[id.toString()]
-                balls[id.toString()] = (prev?.first ?: s) to ((prev?.second ?: 0) + s.count)
+                balls[id.toString()] = (prev?.first ?: st) to ((prev?.second ?: 0) + st.count)
             }
         }
         if (ry + 22 <= y + h) {
@@ -248,10 +286,11 @@ object InventoryOverlay {
             }
             if (balls.isEmpty()) g.drawString(font, Component.translatable("cobbleverseplus.inv.no_balls"), px + 7, ry + 8, theme.textDim, false)
         }
+        g.disableScissor()
     }
 
     private fun clickPanel(screen: InventoryScreen, mouseX: Double, mouseY: Double): Boolean {
-        if (!ConfigManager.config.inventoryPanel) return false
+        if (!ConfigManager.config.inventoryPanel || panelOpen < 0.9f) return false
         val a = acc(screen)
         val x = a.cvpLeftPos() - PANEL_W - 4
         if (x <= 2) return false

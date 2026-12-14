@@ -37,6 +37,11 @@ object PartyTracker {
     private var lastPcSeenAt = 0L
     private var ticks = 0
     private var signature = ""
+    private var anyHurt = false
+
+    /** true mientras todo el equipo está debilitado (para la flecha al Centro Pokémon). */
+    var teamDown = false
+        private set
 
     fun register() {
         ClientPlayConnectionEvents.JOIN.register { _, _, _ -> reset() }
@@ -98,6 +103,8 @@ object PartyTracker {
         }
 
         if (!warmingUp && mons.isNotEmpty()) checkTeamFainted(mons, inBattle)
+        teamDown = mons.isNotEmpty() && mons.all { it.hp <= 0 }
+        trackHeal(mc, mons, inBattle)
     }
 
     private fun onCaptured(mc: Minecraft, m: MonView) {
@@ -183,6 +190,18 @@ object PartyTracker {
                 0xFFF87171.toInt(),
             )
         }
+    }
+
+    /** Si el equipo pasa de herido a curado por completo fuera de combate, guarda ese lugar. */
+    private fun trackHeal(mc: Minecraft, mons: List<MonView>, inBattle: Boolean) {
+        if (mons.isEmpty() || inBattle) return
+        val allFull = mons.all { it.hp >= it.maxHp && it.maxHp > 0 }
+        if (anyHurt && allFull) {
+            val p = mc.player ?: return
+            val dim = mc.level?.dimension()?.location()?.toString() ?: return
+            StatsStore.update { lastHeal = "$dim|${p.blockX}|${p.blockY}|${p.blockZ}" }
+        }
+        anyHurt = mons.any { it.hp < it.maxHp }
     }
 
     private fun checkTeamFainted(mons: List<MonView>, inBattle: Boolean) {
