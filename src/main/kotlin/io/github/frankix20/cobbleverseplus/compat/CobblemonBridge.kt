@@ -39,12 +39,54 @@ object CobblemonBridge {
 
     private fun client(): Any? = if (loaded) Reflect.kotlinObject(CLIENT) else null
 
+    /** Pasos del último intento de leer el equipo, para el informe de la sonda. */
+    var lastPartyTrace: List<String> = emptyList()
+        private set
+
     /** Equipo del jugador (6 ranuras, null = vacía) o null si no se pudo leer. */
-    fun party(): List<MonView?>? = guard {
-        val storage = Reflect.get(client(), "storage") ?: return@guard null
-        val party = Reflect.get(storage, "myParty") ?: return@guard null
-        val slots = Reflect.get(party, "slots") as? List<*> ?: return@guard null
-        slots.map { it?.let(::view) }
+    fun party(): List<MonView?>? {
+        val trace = ArrayList<String>()
+        lastPartyTrace = trace
+        return try {
+            val c = client()
+            if (c == null) {
+                trace += "CobblemonClient: NO encontrado"
+                return null
+            }
+            val storage = Reflect.get(c, "storage", "clientStorage", "storageManager")
+            if (storage == null) {
+                trace += "storage: NO. CobblemonClient expone: ${Reflect.describe(c)}"
+                return null
+            }
+            trace += "storage: ${storage.javaClass.name}"
+
+            val party = Reflect.get(storage, "myParty", "party", "clientParty")
+            if (party == null) {
+                trace += "myParty: NO. ${storage.javaClass.simpleName} expone: ${Reflect.describe(storage)}"
+                return null
+            }
+            trace += "myParty: ${party.javaClass.name}"
+
+            val slots: List<*>? = (Reflect.get(party, "slots", "pokemon", "team") as? List<*>)
+                ?: (party as? Iterable<*>)?.toList()
+            if (slots == null) {
+                trace += "slots: NO. ${party.javaClass.simpleName} expone: ${Reflect.describe(party)}"
+                return null
+            }
+            val sample = slots.firstOrNull { it != null }
+            trace += "slots: ${slots.size} (ejemplo: ${sample?.javaClass?.name ?: "todas vacías"})"
+            if (sample != null && view(sample).species == "?") {
+                trace += "Pokemon expone: ${Reflect.describe(sample)}"
+            }
+            slots.map { it?.let(::view) }
+        } catch (t: Throwable) {
+            trace += "excepción: $t"
+            if (!warned) {
+                warned = true
+                CobbleversePlusClient.LOGGER.warn("[compat] Error leyendo el equipo", t)
+            }
+            null
+        }
     }
 
     fun battleActive(): Boolean? = guard {

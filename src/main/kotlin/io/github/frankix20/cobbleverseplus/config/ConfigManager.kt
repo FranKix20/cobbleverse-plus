@@ -16,6 +16,9 @@ class CvpConfig {
     var probeOnJoin: Boolean = true
     var welcomeShown: Boolean = false
 
+    /** true cuando ya se revisaron los conflictos de teclas; después se respeta lo que elija el jugador. */
+    var keysAutoResolved: Boolean = false
+
     @Suppress("SENSELESS_COMPARISON")
     fun sanitize() {
         // Gson puede dejar null un enum con texto desconocido.

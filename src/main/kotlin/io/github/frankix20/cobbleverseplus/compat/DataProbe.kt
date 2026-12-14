@@ -78,8 +78,9 @@ object DataProbe {
 
         section("Equipo (datos en cliente)")
         val party = CobblemonBridge.party()
+        CobblemonBridge.lastPartyTrace.forEach { line("[ruta] $it") }
         if (party == null) {
-            line("NO se pudo leer el equipo (¿entraste a un mundo? ¿cambió la API de Cobblemon?)")
+            line("NO se pudo leer el equipo (ver [ruta] arriba)")
         } else {
             line("Ranuras: ${party.size}, ocupadas: ${party.count { it != null }}")
             party.forEachIndexed { i, m ->

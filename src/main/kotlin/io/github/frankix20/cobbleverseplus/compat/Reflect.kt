@@ -51,6 +51,21 @@ object Reflect {
         return if (v is net.minecraft.network.chat.Component) v.string else v.toString()
     }
 
+    /** Lista los métodos sin parámetros de un objeto (para diagnosticar nombres cambiados). */
+    fun describe(target: Any?, limit: Int = 40): String {
+        if (target == null) return "null"
+        val names = sortedSetOf<String>()
+        var c: Class<*>? = target.javaClass
+        while (c != null && c != Any::class.java) {
+            c.declaredMethods
+                .filter { it.parameterCount == 0 && !it.isSynthetic && !it.name.contains('$') }
+                .mapTo(names) { it.name }
+            c = c.superclass
+        }
+        val shown = names.take(limit).joinToString(", ")
+        return if (names.size > limit) "$shown …(+${names.size - limit})" else shown
+    }
+
     fun int(target: Any?, vararg names: String): Int? = (get(target, *names) as? Number)?.toInt()
 
     fun bool(target: Any?, vararg names: String): Boolean? = get(target, *names) as? Boolean

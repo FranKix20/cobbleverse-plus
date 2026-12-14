@@ -51,6 +51,8 @@ class HubScreen(
     private val hpShown = FloatArray(6) { -1f }
     private val hpGhost = FloatArray(6) { -1f }
 
+    private var probeScroll = 0
+
     private data class SettingRow(val label: Component, val value: () -> Component, val toggle: () -> Unit)
 
     private val settingRows: List<SettingRow> by lazy {
@@ -291,6 +293,8 @@ class HubScreen(
 
     // ---------------- Sonda ----------------
 
+    private val probeVisibleLines get() = (ch - 34) / 10
+
     private fun drawProbe(g: GuiGraphics) {
         val theme = Themes.current()
         val lines = DataProbe.lastLines
@@ -298,14 +302,34 @@ class HubScreen(
             g.drawString(font, Component.translatable("cobbleverseplus.probe.empty"), cx, cy, theme.textDim, false)
             return
         }
-        val maxLines = (ch - 34) / 10
-        lines.take(maxLines).forEachIndexed { i, line ->
-            val color = if (line.startsWith("■")) theme.accent2 else theme.text
-            g.drawString(font, font.plainSubstrByWidth(line, cw), cx, cy + i * 10, color, false)
+        val maxLines = probeVisibleLines
+        probeScroll = probeScroll.coerceIn(0, maxOf(0, lines.size - maxLines))
+        lines.drop(probeScroll).take(maxLines).forEachIndexed { i, line ->
+            val color = when {
+                line.startsWith("■") -> theme.accent2
+                line.contains("[ruta]") -> theme.gold
+                else -> theme.text
+            }
+            g.drawString(font, font.plainSubstrByWidth(line, cw - 6), cx, cy + i * 10, color, false)
         }
         if (lines.size > maxLines) {
-            g.drawString(font, Component.translatable("cobbleverseplus.probe.more", lines.size - maxLines), cx + 272, py + ph - 21, theme.textDim, false)
+            // Barra de scroll
+            val trackH = maxLines * 10
+            val thumbH = maxOf(8, trackH * maxLines / lines.size)
+            val thumbY = cy + (trackH - thumbH) * probeScroll / (lines.size - maxLines)
+            g.fill(cx + cw - 3, cy, cx + cw - 1, cy + trackH, Colors.withAlpha(theme.border, 0.3f))
+            g.fill(cx + cw - 3, thumbY, cx + cw - 1, thumbY + thumbH, theme.accent2)
+            val info = "${probeScroll + 1}–${minOf(lines.size, probeScroll + maxLines)} / ${lines.size}  ⇅"
+            g.drawString(font, info, cx + cw - font.width(info), py + ph - 21, theme.textDim, false)
         }
+    }
+
+    override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
+        if (tab == HubTab.PROBE && scrollY != 0.0) {
+            probeScroll -= if (scrollY > 0) 3 else -3
+            return true
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
     }
 
     // ---------------- Ajustes ----------------
