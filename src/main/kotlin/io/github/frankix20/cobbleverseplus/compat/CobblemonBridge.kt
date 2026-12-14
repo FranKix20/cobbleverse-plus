@@ -49,6 +49,9 @@ data class MonView(
     val dexNumber: Int?,
     val heldItem: ItemStack?,
     val friendship: Int?,
+    val speciesKey: String? = null,
+    /** Objeto Pokemon original de Cobblemon (solo para dibujar su modelo). */
+    val raw: Any? = null,
 ) {
     val types: List<String> get() = listOfNotNull(primaryType, secondaryType)
     val hpFraction: Float get() = if (maxHp > 0) hp.toFloat() / maxHp else 0f
@@ -280,46 +283,70 @@ object CobblemonBridge {
         knowledge(record)
     }
 
-    private fun knowledge(record: Any?): String =
-        (Reflect.call(record, "getKnowledge") ?: Reflect.get(record, "knowledge"))?.toString()?.uppercase() ?: "NONE"
+    /** Progreso de una especie; null si no se pudo leer. */
+    private fun knowledgeOrNull(record: Any?): String? =
+        (Reflect.call(record, "getKnowledge") ?: Reflect.get(record, "knowledge", "entryProgress", "progress"))
+            ?.toString()?.uppercase()
+
+    private fun knowledge(record: Any?): String = knowledgeOrNull(record) ?: "NONE"
 
     private var dexCache: DexSummary? = null
     private var dexCacheAt = 0L
 
     /** Resumen por región; se recalcula como mucho cada 3 s. */
-    fun dexSummary(): DexSummary? {
+    /**
+     * Resumen por región combinando la Pokédex de Cobblemon con lo que registra el mod
+     * ([extraSeen]/[extraCaught]: claves "cobblemon:especie"). Se recalcula como mucho cada 3 s.
+     */
+    fun dexSummary(extraSeen: Set<String> = emptySet(), extraCaught: Set<String> = emptySet()): DexSummary? {
         val now = System.currentTimeMillis()
         if (dexCache != null && now - dexCacheAt < 3000L) return dexCache
         dexCacheAt = now
         dexCache = safe {
-            val records = Reflect.get(pokedex(), "speciesRecords") as? Map<*, *> ?: return@safe null
+            val seenKeys = HashSet<String>(extraSeen)
+            val caughtKeys = HashSet<String>(extraCaught)
+            val records = Reflect.get(pokedex(), "speciesRecords") as? Map<*, *>
+            records?.forEach { (key, record) ->
+                val k = knowledgeOrNull(record)
+                val id = key.toString()
+                when {
+                    k == null -> seenKeys += id // existe el registro: al menos visto
+                    k.contains("CAUGHT") -> caughtKeys += id
+                    k.contains("ENCOUNTERED") -> seenKeys += id
+                }
+            }
+            seenKeys += caughtKeys
             val speciesApi = Reflect.kotlinObject(SPECIES)
             val seen = IntArray(Regions.ALL.size)
             val caught = IntArray(Regions.ALL.size)
-            var totalSeen = 0
-            var totalCaught = 0
-            for ((key, record) in records) {
-                val k = knowledge(record)
-                val isCaught = k.contains("CAUGHT")
-                val isSeen = isCaught || k.contains("ENCOUNTERED")
-                if (!isSeen) continue
-                totalSeen++
-                if (isCaught) totalCaught++
-                val species = Reflect.call(speciesApi, "getByIdentifier", key)
+            for (id in seenKeys) {
+                val rl = net.minecraft.resources.ResourceLocation.tryParse(id) ?: continue
+                val species = Reflect.call(speciesApi, "getByIdentifier", rl)
                 val dex = Reflect.int(species, "nationalPokedexNumber") ?: continue
                 val idx = Regions.ALL.indexOfFirst { dex in it.first..it.last }
                 if (idx >= 0) {
                     seen[idx]++
-                    if (isCaught) caught[idx]++
+                    if (id in caughtKeys) caught[idx]++
                 }
             }
             DexSummary(
-                totalSeen, totalCaught,
+                seenKeys.size, caughtKeys.size,
                 Regions.ALL.mapIndexed { i, r -> RegionProgress(r.key, seen[i], caught[i], r.size) }
             )
         }
         return dexCache
     }
+
+    /** Diagnóstico de la Pokédex para la sonda. */
+    fun dexDiagnostic(): List<String> = safe {
+        val records = Reflect.get(pokedex(), "speciesRecords") as? Map<*, *> ?: return@safe listOf("speciesRecords NO encontrado. Pokédex expone: ${Reflect.describe(pokedex())}")
+        val out = ArrayList<String>()
+        out += "Registros: ${records.size}"
+        records.entries.take(3).forEach { (k, v) ->
+            out += "$k -> conocimiento=${knowledgeOrNull(v)} · ${v?.javaClass?.simpleName} expone: ${Reflect.describe(v, 15)}"
+        }
+        out
+    } ?: listOf("error")
 
     // ------------------------------------------------------------------ Mundo
 
@@ -370,7 +397,7 @@ object CobblemonBridge {
             primaryType = typeName(Reflect.get(p, "primaryType") ?: Reflect.get(species, "primaryType")),
             secondaryType = typeName(Reflect.get(p, "secondaryType") ?: Reflect.get(species, "secondaryType")),
             nature = Reflect.string(Reflect.get(p, "nature"), "name")?.substringAfter(':'),
-            ability = Reflect.string(Reflect.get(p, "ability"), "displayName", "name"),
+            ability = translateKey(Reflect.string(Reflect.get(p, "ability"), "displayName", "name")),
             ivs = stats(Reflect.get(p, "ivs")),
             evs = stats(Reflect.get(p, "evs")),
             moves = moves(Reflect.get(p, "moveSet")),
@@ -379,7 +406,17 @@ object CobblemonBridge {
             dexNumber = Reflect.int(species, "nationalPokedexNumber"),
             heldItem = (Reflect.get(p, "heldItem") as? ItemStack)?.takeIf { !it.isEmpty },
             friendship = Reflect.int(p, "friendship"),
+            speciesKey = Reflect.get(species, "resourceIdentifier")?.toString(),
+            raw = p,
         )
+    }
+
+    /** Algunos nombres llegan como clave de idioma ("cobblemon.ability.blaze"): se traducen. */
+    private fun translateKey(s: String?): String? {
+        if (s == null) return null
+        return if (s.contains('.') && !s.contains(' ') && s == s.lowercase()) {
+            net.minecraft.network.chat.Component.translatable(s).string
+        } else s
     }
 
     private fun speciesName(p: Any): String {

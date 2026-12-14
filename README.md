@@ -1,4 +1,4 @@
-# Cobbleverse Plus 1.0.0
+# Cobbleverse Plus 1.1.0
 
 Mod de cliente (Fabric 1.21.1) para el modpack COBBLEVERSE (Cobblemon 1.8.4). No necesita nada en el servidor.
 

@@ -66,6 +66,10 @@ object PartyTracker {
         current = party
         val mons = party.filterNotNull().filter { it.uuid != null }
 
+        // Registro propio de especies capturadas (complementa la Pokédex de Cobblemon)
+        val newKeys = mons.mapNotNull { it.speciesKey }.filter { it !in StatsStore.stats.caughtSpecies }
+        if (newKeys.isNotEmpty()) StatsStore.touch { caughtSpecies.addAll(newKeys.distinct()) }
+
         val sig = mons.joinToString("|") { "${it.uuid}:${it.speciesId}:${it.level}" }
         if (sig != signature) {
             signature = sig

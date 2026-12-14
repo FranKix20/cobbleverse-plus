@@ -100,6 +100,8 @@ object DataProbe {
 
         section("Pokédex (cliente)")
         line(CobblemonBridge.pokedexDescription())
+        CobblemonBridge.dexDiagnostic().forEach { line(it) }
+        line("Modelos 3D: ${io.github.frankix20.cobbleverseplus.ui.ModelRenderer.status()}")
 
         section("Pokémon cercanos (entidades)")
         val nearby = CobblemonBridge.nearby(mc)

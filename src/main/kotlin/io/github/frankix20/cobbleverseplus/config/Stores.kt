@@ -66,6 +66,9 @@ class CvpStats {
     var encounters: MutableMap<String, Int> = HashMap()
     var achievements: MutableMap<String, Long> = HashMap()
     var shinyGallery: MutableList<String> = ArrayList()
+    /** Especies que el mod vio en tu equipo (claves "cobblemon:especie"), complementan la Pokédex. */
+    var caughtSpecies: MutableList<String> = ArrayList()
+    var seenSpecies: MutableList<String> = ArrayList()
 }
 
 object StatsStore {

@@ -39,6 +39,12 @@ object ProgressTracker {
     private var firstScanDone = false
     private var achievementsPrimed = false
 
+    /** Pokédex combinada: la de Cobblemon + especies vistas y capturadas que registra el mod. */
+    fun dex() = CobblemonBridge.dexSummary(
+        extraSeen = StatsStore.stats.seenSpecies.toSet(),
+        extraCaught = StatsStore.stats.caughtSpecies.toSet(),
+    )
+
     fun badges(): List<BadgeInfo> {
         badgeCache?.let { return it }
         val list = ArrayList<BadgeInfo>()
@@ -94,10 +100,10 @@ object ProgressTracker {
 
     private fun checkAchievements() {
         val s = StatsStore.stats
-        val dex = CobblemonBridge.dexSummary()
+        val dexSum = dex()
         val ctx = AchievementContext(
             s.captures, s.shiniesSeen, s.legendariesSeen, s.battles, s.levelUps, s.evolutions,
-            BadgeStore.obtained().size, dex?.seen ?: 0, dex?.caught ?: 0,
+            BadgeStore.obtained().size, dexSum?.seen ?: 0, dexSum?.caught ?: 0,
         )
         val unlocked = Achievements.ALL.filter { it.id !in s.achievements && it.check(ctx) }
         if (unlocked.isEmpty()) {

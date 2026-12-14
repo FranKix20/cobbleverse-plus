@@ -380,14 +380,20 @@ class HubScreen(
         g.drawString(font, font.plainSubstrByWidth(mon.species, nameMax), nameX, yy + 5, if (fainted) theme.textDim else theme.text, true)
         g.drawString(font, level, x + w - 6 - font.width(level), yy + 5, 0xFFFFFFFF.toInt(), true)
 
-        var chipX = x + 6
-        for (t in mon.types) chipX += Icons.typeChip(g, chipX, yy + 21, t, alpha, compact = w < 120) + 3
-        mon.heldItem?.let { Icons.item(g, it, (x + w - 22).toFloat(), (yy + 19).toFloat(), 1f) }
+        // Modelo 3D a la derecha (gira al pasar el mouse)
+        val modelSize = (h - 40).coerceIn(24, 46).toFloat()
+        val yaw = if (hovered && theme.animMs > 0L) 35f + (Anim.now() / 12L % 360L).toFloat() else 35f
+        g.enableScissor(x + 2, yy + 18, x + w - 2, yy + h - 21)
+        val drewModel = ModelRenderer.draw(g, mon.raw, mon.uuid ?: "slot$slot", (x + w - 26).toFloat(), (yy + h - 23).toFloat(), modelSize, yaw)
+        g.disableScissor()
 
-        val extra = listOfNotNull(natureName(mon.nature), mon.ability).joinToString(" · ")
-        if (extra.isNotEmpty() && h >= 66) {
-            g.drawString(font, font.plainSubstrByWidth(extra, w - 12), x + 6, yy + 38, theme.textDim, false)
-        }
+        var chipX = x + 6
+        for (t in mon.types) chipX += Icons.typeChip(g, chipX, yy + 21, t, alpha, compact = true) + 2
+        mon.heldItem?.let { Icons.item(g, it, (chipX + 1).toFloat(), (yy + 19).toFloat(), 1f) }
+
+        val extraW = if (drewModel) w - 58 else w - 12
+        natureName(mon.nature)?.let { g.drawString(font, font.plainSubstrByWidth(it, extraW), x + 6, yy + 36, theme.textDim, false) }
+        if (h >= 66) mon.ability?.let { g.drawString(font, font.plainSubstrByWidth(it, extraW), x + 6, yy + 46, theme.textDim, false) }
 
         val target = mon.hpFraction
         if (hpShown[slot] < 0f) {
@@ -449,11 +455,18 @@ class HubScreen(
         g.pose().popPose()
         val lvl = Component.translatable("cobbleverseplus.team.level", mon.level).string
         g.drawString(font, lvl, lx + lw - 7 - font.width(lvl), cy + 8, 0xFFFFFFFF.toInt(), true)
-        y = cy + 26
-        var chipX = lx + 7
-        for (type in mon.types) chipX += Icons.typeChip(g, chipX, y, type) + 3
-        mon.heldItem?.let { Icons.item(g, it, (lx + lw - 23).toFloat(), (y - 3).toFloat(), 1f) }
-        y += 16
+        // Retrato con el modelo 3D girando lentamente
+        val boxY = cy + 24
+        val boxH = 56
+        Draw.roundedRect(g, lx + 5, boxY, lw - 10, boxH, 3, Colors.withAlpha(Colors.darken(accent, 0.7f), 0.8f * t))
+        val spin = if (theme.animMs > 0L) 35f + (Anim.now() / 25L % 360L).toFloat() else 35f
+        g.enableScissor(lx + 6, boxY + 1, lx + lw - 6, boxY + boxH - 1)
+        ModelRenderer.draw(g, mon.raw, (mon.uuid ?: "detail") + "#d", (lx + lw / 2).toFloat(), (boxY + boxH - 6).toFloat(), 46f, spin)
+        g.disableScissor()
+        var chipX = lx + 8
+        for (type in mon.types) chipX += Icons.typeChip(g, chipX, boxY + boxH - 14, type, compact = true) + 2
+        mon.heldItem?.let { Icons.item(g, it, (lx + lw - 25).toFloat(), (boxY + 3).toFloat(), 1f) }
+        y = boxY + boxH + 5
 
         val eff = Natures.effect(mon.nature)
         natureName(mon.nature)?.let { n ->
@@ -479,8 +492,6 @@ class HubScreen(
         y += 13
 
         if (mon.moves.isNotEmpty()) {
-            g.drawString(font, Component.translatable("cobbleverseplus.detail.moves"), lx + 7, y, theme.accent2, true)
-            y += 11
             for (m in mon.moves.take(4)) {
                 m.type?.let { Icons.typeChip(g, lx + 7, y - 1, it, compact = true) }
                 g.drawString(font, font.plainSubstrByWidth(m.name, lw - 30), lx + 22, y + 1, theme.text, false)
@@ -660,7 +671,7 @@ class HubScreen(
         val mc = minecraft ?: return
         val player = mc.player ?: return
         val s = StatsStore.stats
-        val dex = CobblemonBridge.dexSummary()
+        val dex = ProgressTracker.dex()
         val badges = BadgeStore.obtained().size
 
         // Tarjeta
@@ -784,7 +795,7 @@ class HubScreen(
 
     private fun drawProgress(g: GuiGraphics) {
         val theme = Themes.current()
-        val dex = CobblemonBridge.dexSummary()
+        val dex = ProgressTracker.dex()
         var y = cy
         if (dex == null) {
             g.drawString(font, Component.translatable("cobbleverseplus.progress.unavailable"), cx, y, theme.textDim, false)

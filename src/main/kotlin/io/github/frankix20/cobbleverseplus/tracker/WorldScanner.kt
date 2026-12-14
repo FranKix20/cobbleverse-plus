@@ -71,7 +71,10 @@ object WorldScanner {
             if (m.wild == false) continue
             val uuid = m.entity.uuid
             if (encountered.add(uuid)) {
-                StatsStore.touch { encounters[m.speciesId] = (encounters[m.speciesId] ?: 0) + 1 }
+                StatsStore.touch {
+                    encounters[m.speciesId] = (encounters[m.speciesId] ?: 0) + 1
+                    m.speciesKey?.let { if (it !in seenSpecies) seenSpecies.add(it) }
+                }
                 if (target != null && m.speciesId.equals(target, ignoreCase = true) && !(m.shiny && cfg.alertShiny)) {
                     alerted += uuid
                     val dist = mc.player!!.distanceTo(m.entity).toInt()
