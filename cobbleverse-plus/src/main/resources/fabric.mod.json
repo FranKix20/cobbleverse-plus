@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "cobbleverseplus",
+  "version": "${version}",
+  "name": "Cobbleverse Plus",
+  "description": "HUD, centro de equipo, avisos y efectos visuales para COBBLEVERSE (Cobblemon). Solo cliente.",
+  "authors": ["FranKix20"],
+  "contact": {
+    "sources": "https://github.com/FranKix20/cobbleverse-plus"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      { "adapter": "kotlin", "value": "io.github.frankix20.cobbleverseplus.CobbleversePlusClient" }
+    ],
+    "modmenu": [
+      { "adapter": "kotlin", "value": "io.github.frankix20.cobbleverseplus.compat.ModMenuIntegration" }
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*",
+    "fabric-language-kotlin": ">=1.13.0",
+    "cobblemon": ">=1.8.0"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}
