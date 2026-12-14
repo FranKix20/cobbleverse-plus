@@ -1,40 +1,52 @@
 package io.github.frankix20.cobbleverseplus.ui
 
 import io.github.frankix20.cobbleverseplus.CobbleversePlusClient
+import io.github.frankix20.cobbleverseplus.advisor.AdvisorScreen
 import io.github.frankix20.cobbleverseplus.compat.CobblemonBridge
 import io.github.frankix20.cobbleverseplus.compat.DataProbe
 import io.github.frankix20.cobbleverseplus.compat.MonView
+import io.github.frankix20.cobbleverseplus.config.BadgeStore
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
 import io.github.frankix20.cobbleverseplus.config.CvpConfig
+import io.github.frankix20.cobbleverseplus.config.Journal
 import io.github.frankix20.cobbleverseplus.config.StatsStore
+import io.github.frankix20.cobbleverseplus.data.Achievements
 import io.github.frankix20.cobbleverseplus.data.Natures
 import io.github.frankix20.cobbleverseplus.data.Stats
 import io.github.frankix20.cobbleverseplus.data.TypeChart
-import io.github.frankix20.cobbleverseplus.hud.HudOverlay
 import io.github.frankix20.cobbleverseplus.tracker.PartyTracker
+import io.github.frankix20.cobbleverseplus.tracker.ProgressTracker
 import io.github.frankix20.cobbleverseplus.ui.theme.ThemeStyle
 import io.github.frankix20.cobbleverseplus.ui.theme.Themes
 import io.github.frankix20.cobbleverseplus.ui.theme.TypePalette
 import net.minecraft.Util
 import net.minecraft.client.gui.GuiGraphics
+import net.minecraft.client.gui.components.PlayerFaceRenderer
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import java.nio.file.Files
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlin.math.min
+import kotlin.math.sin
 
-enum class HubTab(val key: String) {
-    TEAM("team"),
-    COVERAGE("coverage"),
-    PROGRESS("progress"),
-    PROBE("probe"),
-    SETTINGS("settings"),
+enum class HubTab(val key: String, val icon: String) {
+    TEAM("team", "cobblemon:poke_ball"),
+    COVERAGE("coverage", "minecraft:shield"),
+    MEDALS("medals", "minecraft:gold_ingot"),
+    TRAINER("trainer", "minecraft:name_tag"),
+    JOURNAL("journal", "minecraft:writable_book"),
+    PROGRESS("progress", "minecraft:book"),
+    SETTINGS("settings", "minecraft:comparator"),
+    PROBE("probe", "minecraft:spyglass"),
 }
 
-/** Centro Cobbleverse. Pantalla propia: no compite con REI ni con mods de inventario. */
+/** Centro Cobbleverse: barra lateral de secciones, transiciones y fondo animado. */
 class HubScreen(
     private val parent: Screen?,
     private var tab: HubTab = HubTab.TEAM,
+    initialSelected: Int = -1,
 ) : Screen(Component.translatable("cobbleverseplus.hub.title")) {
 
     private val openedAt = Anim.now()
@@ -42,27 +54,28 @@ class HubScreen(
     private var frameDt = 0L
     private var offset = 0f
     private var fade = 1f
+    private var tabSwitchAt = Anim.now()
+    private var tabDir = 1
 
-    // Layout
     private var px = 0
     private var py = 0
     private var pw = 0
     private var ph = 0
-    private val cx get() = px + 10
-    private val cy get() = py + 56
-    private val cw get() = pw - 20
-    private val ch get() = ph - 64
+    private val cx get() = px + 114
+    private val cy get() = py + 34
+    private val cw get() = pw - 122
+    private val ch get() = ph - 42
 
-    // Equipo
     private var party: List<MonView?>? = null
     private var partyReadAt = 0L
     private val hpShown = FloatArray(6) { -1f }
     private val hpGhost = FloatArray(6) { -1f }
-    private var selected = -1
+    private var selected = initialSelected
     private var detailSince = 0L
 
-    // Sonda
-    private var probeScroll = 0
+    private var scroll = 0
+    private var mouseXf = 0
+    private var mouseYf = 0
 
     override fun isPauseScreen(): Boolean = false
 
@@ -73,25 +86,20 @@ class HubScreen(
     // ================================================================== Widgets
 
     override fun init() {
-        pw = min(440, width - 16)
-        ph = min(272, height - 16)
+        pw = min(500, width - 16)
+        ph = min(276, height - 16)
         px = (width - pw) / 2
         py = (height - ph) / 2
 
-        val tabs = HubTab.entries
-        val gap = 4
-        val tabW = (cw - gap * (tabs.size - 1)) / tabs.size
-        tabs.forEachIndexed { i, t ->
+        HubTab.entries.forEachIndexed { i, t ->
             addRenderableWidget(
                 ThemedButton(
-                    cx + i * (tabW + gap), py + 32, tabW, 16,
+                    px + 8, cy + i * 23, 98, 20,
                     labelProvider = { Component.translatable("cobbleverseplus.tab.${t.key}") },
                     selected = { tab == t },
-                    onClick = {
-                        tab = t
-                        selected = -1
-                        rebuildWidgets()
-                    },
+                    icon = Icons.stack(t.icon),
+                    alignLeft = true,
+                    onClick = { switchTab(t) },
                 )
             )
         }
@@ -100,28 +108,43 @@ class HubScreen(
         )
 
         when (tab) {
-            HubTab.TEAM -> if (selected >= 0) {
-                addRenderableWidget(
-                    ThemedButton(cx, py + ph - 24, 80, 16,
-                        labelProvider = { Component.translatable("cobbleverseplus.team.back") },
-                        accentProvider = { Themes.current().accent2 },
-                        onClick = {
-                            selected = -1
-                            rebuildWidgets()
-                        })
-                )
-            }
+            HubTab.TEAM -> if (selected >= 0) initDetail()
             HubTab.SETTINGS -> initSettings()
             HubTab.PROBE -> initProbe()
+            HubTab.PROGRESS -> initProgress()
             else -> {}
         }
     }
 
-    private class Setting(
-        val labelKey: String,
-        val value: (CvpConfig) -> Component,
-        val toggle: CvpConfig.() -> Unit,
-    )
+    private fun switchTab(t: HubTab) {
+        if (t == tab) return
+        tabDir = if (t.ordinal > tab.ordinal) 1 else -1
+        tab = t
+        selected = -1
+        scroll = 0
+        tabSwitchAt = Anim.now()
+        rebuildWidgets()
+    }
+
+    private fun initDetail() {
+        addRenderableWidget(
+            ThemedButton(cx, py + ph - 24, 76, 16,
+                labelProvider = { Component.translatable("cobbleverseplus.team.back") },
+                accentProvider = { Themes.current().accent2 },
+                onClick = {
+                    selected = -1
+                    rebuildWidgets()
+                })
+        )
+        addRenderableWidget(
+            ThemedButton(cx + 82, py + ph - 24, 96, 16,
+                labelProvider = { Component.translatable("cobbleverseplus.advisor.open") },
+                accentProvider = { Themes.current().gold },
+                onClick = { minecraft?.setScreen(AdvisorScreen(this, selected)) })
+        )
+    }
+
+    private class Setting(val labelKey: String, val value: (CvpConfig) -> Component, val toggle: CvpConfig.() -> Unit)
 
     private fun onOff(v: Boolean): Component = Component.translatable(if (v) "cobbleverseplus.on" else "cobbleverseplus.off")
 
@@ -137,7 +160,11 @@ class HubScreen(
         }),
         Setting("particles", { Component.translatable("cobbleverseplus.level.${it.particleBudget}") },
             { particleBudget = (particleBudget + 1) % 3 }),
+        Setting("hub_background", { onOff(it.hubBackground) }, { hubBackground = !hubBackground }),
+        Setting("ui_sounds", { onOff(it.uiSounds) }, { uiSounds = !uiSounds }),
+        Setting("sounds", { onOff(it.alertSounds) }, { alertSounds = !alertSounds }),
         Setting("look_card", { onOff(it.lookCard) }, { lookCard = !lookCard }),
+        Setting("ball_advice", { onOff(it.ballAdvice) }, { ballAdvice = !ballAdvice }),
         Setting("rare_alerts", { onOff(it.rareAlerts) }, { rareAlerts = !rareAlerts }),
         Setting("alert_shiny", { onOff(it.alertShiny) }, { alertShiny = !alertShiny }),
         Setting("alert_legendary", { onOff(it.alertLegendary) }, { alertLegendary = !alertLegendary }),
@@ -147,8 +174,11 @@ class HubScreen(
         Setting("level_up", { onOff(it.levelUpAlerts) }, { levelUpAlerts = !levelUpAlerts }),
         Setting("health", { onOff(it.healthAlerts) }, { healthAlerts = !healthAlerts }),
         Setting("battle_summary", { onOff(it.battleSummary) }, { battleSummary = !battleSummary }),
+        Setting("medal_celebration", { onOff(it.medalCelebration) }, { medalCelebration = !medalCelebration }),
         Setting("tooltips", { onOff(it.tooltips) }, { tooltips = !tooltips }),
-        Setting("sounds", { onOff(it.alertSounds) }, { alertSounds = !alertSounds }),
+        Setting("item_cards", { onOff(it.itemCards) }, { itemCards = !itemCards }),
+        Setting("inventory_panel", { onOff(it.inventoryPanel) }, { inventoryPanel = !inventoryPanel }),
+        Setting("inventory_tabs", { onOff(it.inventoryTabs) }, { inventoryTabs = !inventoryTabs }),
         Setting("probe_on_join", { onOff(it.probeOnJoin) }, { probeOnJoin = !probeOnJoin }),
     )
 
@@ -157,10 +187,8 @@ class HubScreen(
         val gap = 4
         val bw = (cw - gap * (cols - 1)) / cols
         settings.forEachIndexed { i, s ->
-            val col = i % cols
-            val row = i / cols
             val b = ThemedButton(
-                cx + col * (bw + gap), cy + row * 22, bw, 18,
+                cx + (i % cols) * (bw + gap), cy + (i / cols) * 21, bw, 18,
                 labelProvider = {
                     Component.translatable("cobbleverseplus.settings.${s.labelKey}").append(": ").append(s.value(ConfigManager.config))
                 },
@@ -173,18 +201,31 @@ class HubScreen(
     }
 
     private fun initProbe() {
-        val y = py + ph - 26
+        val y = py + ph - 24
         addRenderableWidget(
-            ThemedButton(cx, y, 130, 18,
+            ThemedButton(cx, y, 120, 16,
                 labelProvider = { Component.translatable("cobbleverseplus.probe.run") },
                 onClick = { minecraft?.let { DataProbe.run(it, announce = false) } })
         )
-        val open = ThemedButton(cx + 136, y, 130, 18,
+        val open = ThemedButton(cx + 126, y, 120, 16,
             labelProvider = { Component.translatable("cobbleverseplus.probe.open") },
             accentProvider = { Themes.current().accent2 },
             onClick = { Util.getPlatform().openFile(DataProbe.reportFile.toFile()) })
         open.active = Files.exists(DataProbe.reportFile)
         addRenderableWidget(open)
+    }
+
+    private fun initProgress() {
+        if (StatsStore.stats.huntTarget == null) return
+        addRenderableWidget(
+            ThemedButton(cx + cw - 110, py + ph - 24, 110, 16,
+                labelProvider = { Component.translatable("cobbleverseplus.hunt.stop") },
+                accentProvider = { 0xFFF87171.toInt() },
+                onClick = {
+                    StatsStore.update { huntTarget = null }
+                    rebuildWidgets()
+                })
+        )
     }
 
     // ================================================================== Render
@@ -196,9 +237,10 @@ class HubScreen(
         lastFrame = now
 
         val t = Anim.progress(openedAt, theme.animMs)
-        val eased = if (theme.bouncy) Anim.easeOutBack(t) else Anim.easeOutCubic(t)
-        offset = (1f - eased) * 18f
+        offset = (1f - (if (theme.bouncy) Anim.easeOutBack(t) else Anim.easeOutCubic(t))) * 18f
         fade = Anim.easeOutCubic(t)
+        mouseXf = mouseX
+        mouseYf = (mouseY - offset).toInt()
 
         if (now - partyReadAt > 500L) {
             party = PartyTracker.current ?: CobblemonBridge.party()
@@ -213,23 +255,35 @@ class HubScreen(
 
     override fun renderBackground(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
         g.pose().pushPose()
-        g.pose().translate(0f, -offset, 0f) // el fondo del juego no se desliza
+        g.pose().translate(0f, -offset, 0f)
         super.renderBackground(g, mouseX, mouseY, partialTick)
         g.pose().popPose()
 
         drawFrame(g)
+
+        // Transición de pestaña: el contenido entra deslizándose desde el lado del clic
+        val theme = Themes.current()
+        val tt = Anim.easeOutCubic(Anim.progress(tabSwitchAt, theme.animMs))
+        val slide = (1f - tt) * 18f * tabDir
+        g.pose().pushPose()
+        g.pose().translate(slide, 0f, 0f)
         when (tab) {
-            HubTab.TEAM -> if (selected >= 0) drawDetail(g) else drawTeam(g, mouseX, mouseY)
+            HubTab.TEAM -> if (selected >= 0) drawDetail(g) else drawTeam(g)
             HubTab.COVERAGE -> drawCoverage(g)
+            HubTab.MEDALS -> drawMedals(g)
+            HubTab.TRAINER -> drawTrainer(g)
+            HubTab.JOURNAL -> drawJournal(g)
             HubTab.PROGRESS -> drawProgress(g)
             HubTab.PROBE -> drawProbe(g)
             HubTab.SETTINGS -> drawSettingsFooter(g)
         }
+        g.pose().popPose()
     }
 
     private fun drawFrame(g: GuiGraphics) {
         val theme = Themes.current()
         Draw.panel(g, px, py, pw, ph, theme, theme.border, fade, headerHeight = 26)
+        if (ConfigManager.config.hubBackground && theme.animMs > 0L) drawBackgroundParticles(g)
 
         val s = theme.titleScale
         g.pose().pushPose()
@@ -241,20 +295,37 @@ class HubScreen(
         val styleName = Component.translatable("cobbleverseplus.theme.${theme.style.name.lowercase()}").string
         val info = "v${CobbleversePlusClient.version} · $styleName"
         g.drawString(font, info, px + pw - 30 - font.width(info), py + 9, Colors.withAlpha(theme.text, 0.75f), true)
-        g.fill(cx, py + 51, cx + cw, py + 52, Colors.withAlpha(theme.border, 0.5f * fade))
+        g.fill(px + 110, cy, px + 111, py + ph - 8, Colors.withAlpha(theme.border, 0.4f * fade))
+    }
+
+    /** Puntos de luz que flotan detrás del contenido, del color del tipo de tu líder. */
+    private fun drawBackgroundParticles(g: GuiGraphics) {
+        val theme = Themes.current()
+        val color = PartyTracker.lead()?.primaryType?.let { TypePalette.color(it) } ?: theme.accent
+        val time = Anim.now()
+        g.enableScissor(px + 2, py + 27, px + pw - 2, py + ph - 2)
+        for (i in 0 until 26) {
+            val seed = i * 7919
+            val speed = 0.006f + (seed % 13) / 1300f
+            val x0 = px + (seed % (pw - 10)) + 5
+            val travel = ph - 30
+            val y = py + ph - 4 - ((time * speed + seed) % travel).toInt()
+            val x = x0 + (sin(time / 900.0 + i) * 5).toInt()
+            val size = 1 + seed % 2
+            val a = 0.12f + 0.18f * ((seed / 7) % 5) / 4f
+            g.fill(x, y, x + size, y + size, Colors.withAlpha(color, a * fade))
+        }
+        g.disableScissor()
     }
 
     private fun centered(g: GuiGraphics, key: String) {
-        g.drawCenteredString(font, Component.translatable(key), px + pw / 2, cy + ch / 2 - 4, Themes.current().textDim)
+        g.drawCenteredString(font, Component.translatable(key), cx + cw / 2, cy + ch / 2 - 4, Themes.current().textDim)
     }
 
-    private fun chip(g: GuiGraphics, x: Int, y: Int, type: String): Int {
-        val label = Component.translatableWithFallback("cobbleverseplus.type.$type", type.replaceFirstChar { it.uppercaseChar() })
-        val w = font.width(label) + 8
-        Draw.roundedRect(g, x, y, w, 11, 2, Colors.withAlpha(TypePalette.color(type), fade))
-        g.drawString(font, label, x + 4, y + 2, 0xFFFFFFFF.toInt(), true)
-        return w
-    }
+    private fun natureName(n: String?): String? =
+        n?.let { Component.translatableWithFallback("cobbleverseplus.nature.$it", it.replaceFirstChar { c -> c.uppercaseChar() }).string }
+
+    private fun hovering(x: Int, y: Int, w: Int, h: Int) = mouseXf in x until x + w && mouseYf in y until y + h
 
     // ================================================================== Equipo
 
@@ -262,22 +333,76 @@ class HubScreen(
         val cols = 3
         val gap = 6
         val cardW = (cw - gap * (cols - 1)) / cols
-        val cardH = min(84, (ch - gap - 14) / 2)
-        return (0 until 6).map { i ->
-            intArrayOf(cx + (i % cols) * (cardW + gap), cy + (i / cols) * (cardH + gap), cardW, cardH)
-        }
+        val cardH = min(88, (ch - gap - 14) / 2)
+        return (0 until 6).map { i -> intArrayOf(cx + (i % cols) * (cardW + gap), cy + (i / cols) * (cardH + gap), cardW, cardH) }
     }
 
-    private fun drawTeam(g: GuiGraphics, mouseX: Int, mouseY: Int) {
+    private fun drawTeam(g: GuiGraphics) {
         val p = party ?: return centered(g, "cobbleverseplus.team.unavailable")
         val rects = cardRects()
-        val my = (mouseY - offset).toInt()
         for (i in 0 until 6) {
             val r = rects[i]
-            val hovered = p.getOrNull(i) != null && mouseX in r[0] until r[0] + r[2] && my in r[1] until r[1] + r[3]
-            drawCard(g, r[0], r[1], r[2], r[3], p.getOrNull(i), i, hovered)
+            // Entrada escalonada de las cartas
+            val ri = if (Themes.current().animMs > 0L) Anim.easeOutCubic(Anim.progress(tabSwitchAt + i * 45L, 280L)) else 1f
+            val hovered = p.getOrNull(i) != null && hovering(r[0], r[1], r[2], r[3])
+            drawCard(g, r[0], r[1] + ((1f - ri) * 12).toInt(), r[2], r[3], p.getOrNull(i), i, hovered, ri)
         }
-        g.drawString(font, Component.translatable("cobbleverseplus.team.hint"), cx, py + ph - 20, Themes.current().textDim, false)
+        g.drawString(font, Component.translatable("cobbleverseplus.team.hint"), cx, py + ph - 18, Themes.current().textDim, false)
+    }
+
+    private fun drawCard(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, mon: MonView?, slot: Int, hovered: Boolean, alpha: Float) {
+        val theme = Themes.current()
+        if (mon == null) {
+            Draw.roundedRect(g, x, y, w, h, theme.radius, Colors.withAlpha(theme.panelBgAlt, 0.5f * alpha))
+            Draw.roundedBorder(g, x, y, w, h, theme.radius, 1, Colors.withAlpha(theme.textDim, 0.35f * alpha))
+            g.drawCenteredString(font, Component.translatable("cobbleverseplus.team.empty"), x + w / 2, y + h / 2 - 4, theme.textDim)
+            hpShown[slot] = -1f
+            hpGhost[slot] = -1f
+            return
+        }
+
+        val accent = TypePalette.color(mon.primaryType)
+        val fainted = mon.hp <= 0
+        val yy = y - if (hovered && theme.bouncy) 2 else 0
+        Draw.panel(g, x, yy, w, h, theme, if (fainted) theme.textDim else if (hovered) theme.gold else accent, alpha)
+        // Franja superior con el color del tipo
+        g.fill(x + theme.borderWidth, yy + theme.borderWidth, x + w - theme.borderWidth, yy + 17, Colors.withAlpha(Colors.darken(accent, 0.35f), 0.85f * alpha))
+        if (mon.shiny && theme.animMs > 0L) Draw.glint(g, x, yy, w, h)
+
+        val level = Component.translatable("cobbleverseplus.team.level", mon.level).string
+        var nameX = x + 7
+        if (mon.shiny) {
+            val pulse = if (theme.animMs > 0L) 0.55f + 0.45f * Anim.pulse(1400L) else 1f
+            g.drawString(font, "★", nameX, yy + 5, Colors.withAlpha(theme.gold, pulse), true)
+            nameX += font.width("★ ")
+        }
+        val nameMax = w - 14 - font.width(level) - (nameX - x - 7)
+        g.drawString(font, font.plainSubstrByWidth(mon.species, nameMax), nameX, yy + 5, if (fainted) theme.textDim else theme.text, true)
+        g.drawString(font, level, x + w - 6 - font.width(level), yy + 5, 0xFFFFFFFF.toInt(), true)
+
+        var chipX = x + 6
+        for (t in mon.types) chipX += Icons.typeChip(g, chipX, yy + 21, t, alpha, compact = w < 120) + 3
+        mon.heldItem?.let { Icons.item(g, it, (x + w - 22).toFloat(), (yy + 19).toFloat(), 1f) }
+
+        val extra = listOfNotNull(natureName(mon.nature), mon.ability).joinToString(" · ")
+        if (extra.isNotEmpty() && h >= 66) {
+            g.drawString(font, font.plainSubstrByWidth(extra, w - 12), x + 6, yy + 38, theme.textDim, false)
+        }
+
+        val target = mon.hpFraction
+        if (hpShown[slot] < 0f) {
+            hpShown[slot] = target
+            hpGhost[slot] = target
+        }
+        hpShown[slot] += (target - hpShown[slot]) * Anim.smoothing(frameDt, if (theme.animMs == 0L) 0f else 120f)
+        hpGhost[slot] = if (hpGhost[slot] > hpShown[slot]) {
+            hpGhost[slot] + (hpShown[slot] - hpGhost[slot]) * Anim.smoothing(frameDt, if (theme.animMs == 0L) 0f else 600f)
+        } else hpShown[slot]
+
+        val hpText = if (fainted) Component.translatable("cobbleverseplus.team.fainted").string else "${mon.hp}/${mon.maxHp}"
+        g.drawString(font, hpText, x + w - 6 - font.width(hpText), yy + h - 20, if (fainted) 0xFFF87171.toInt() else theme.text, true)
+        g.drawString(font, Component.translatable("cobbleverseplus.stat.hp"), x + 6, yy + h - 20, theme.textDim, true)
+        Draw.bar(g, x + 6, yy + h - 10, w - 12, 4, hpShown[slot], hpGhost[slot], Colors.hp(hpShown[slot]))
     }
 
     override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
@@ -297,62 +422,6 @@ class HubScreen(
         return false
     }
 
-    private fun drawCard(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, mon: MonView?, slot: Int, hovered: Boolean) {
-        val theme = Themes.current()
-        if (mon == null) {
-            Draw.roundedRect(g, x, y, w, h, theme.radius, Colors.withAlpha(theme.panelBgAlt, 0.5f * fade))
-            Draw.roundedBorder(g, x, y, w, h, theme.radius, 1, Colors.withAlpha(theme.textDim, 0.35f * fade))
-            g.drawCenteredString(font, Component.translatable("cobbleverseplus.team.empty"), x + w / 2, y + h / 2 - 4, theme.textDim)
-            hpShown[slot] = -1f
-            hpGhost[slot] = -1f
-            return
-        }
-
-        val accent = TypePalette.color(mon.primaryType)
-        val fainted = mon.hp <= 0
-        val lift = if (hovered && theme.bouncy) 2 else 0
-        val yy = y - lift
-        Draw.panel(g, x, yy, w, h, theme, if (fainted) theme.textDim else if (hovered) theme.gold else accent, fade)
-        if (theme.bouncy) g.fill(x + theme.borderWidth, yy + 4, x + theme.borderWidth + 3, yy + h - 4, accent)
-
-        val level = Component.translatable("cobbleverseplus.team.level", mon.level).string
-        var nameX = x + 8
-        if (mon.shiny) {
-            val pulse = if (theme.animMs > 0L) 0.55f + 0.45f * Anim.pulse(1400L) else 1f
-            g.drawString(font, "★", nameX, yy + 7, Colors.withAlpha(theme.gold, pulse), true)
-            nameX += font.width("★ ")
-        }
-        val nameMax = w - 16 - font.width(level) - (nameX - x - 8)
-        g.drawString(font, font.plainSubstrByWidth(mon.species, nameMax), nameX, yy + 7, if (fainted) theme.textDim else theme.text, true)
-        g.drawString(font, level, x + w - 7 - font.width(level), yy + 7, theme.textDim, true)
-
-        var chipX = x + 8
-        for (t in mon.types) chipX += chip(g, chipX, yy + 20, t) + 3
-
-        val extra = listOfNotNull(natureName(mon.nature), mon.ability).joinToString(" · ")
-        if (extra.isNotEmpty() && h >= 64) {
-            g.drawString(font, font.plainSubstrByWidth(extra, w - 16), x + 8, yy + 34, theme.textDim, false)
-        }
-
-        val target = mon.hpFraction
-        if (hpShown[slot] < 0f) {
-            hpShown[slot] = target
-            hpGhost[slot] = target
-        }
-        hpShown[slot] += (target - hpShown[slot]) * Anim.smoothing(frameDt, if (theme.animMs == 0L) 0f else 120f)
-        hpGhost[slot] = if (hpGhost[slot] > hpShown[slot]) {
-            hpGhost[slot] + (hpShown[slot] - hpGhost[slot]) * Anim.smoothing(frameDt, if (theme.animMs == 0L) 0f else 600f)
-        } else hpShown[slot]
-
-        val hpText = if (fainted) Component.translatable("cobbleverseplus.team.fainted").string else "${mon.hp}/${mon.maxHp}"
-        g.drawString(font, hpText, x + w - 7 - font.width(hpText), yy + h - 21, if (fainted) 0xFFF87171.toInt() else theme.text, true)
-        g.drawString(font, Component.translatable("cobbleverseplus.stat.hp"), x + 8, yy + h - 21, theme.textDim, true)
-        Draw.bar(g, x + 8, yy + h - 11, w - 16, 4, hpShown[slot], hpGhost[slot], Colors.hp(hpShown[slot]))
-    }
-
-    private fun natureName(n: String?): String? =
-        n?.let { Component.translatableWithFallback("cobbleverseplus.nature.$it", it.replaceFirstChar { c -> c.uppercaseChar() }).string }
-
     // ------------------------------------------------------------------ Detalle
 
     private fun drawDetail(g: GuiGraphics) {
@@ -364,103 +433,105 @@ class HubScreen(
         val t = Anim.easeOutCubic(Anim.progress(detailSince, theme.animMs))
         val slide = ((1f - t) * 12).toInt()
         val accent = TypePalette.color(mon.primaryType)
+        val panelH = ch - 26
 
-        // Columna izquierda
+        // Izquierda: identidad, naturaleza, habilidad, PS y movimientos
         val lx = cx - slide
-        val lw = 150
-        Draw.panel(g, lx, cy, lw, ch - 30, theme, if (mon.shiny) theme.gold else accent, t)
-        var y = cy + 8
-        val nameScale = 1.25f
+        val lw = 148
+        Draw.panel(g, lx, cy, lw, panelH, theme, if (mon.shiny) theme.gold else accent, t)
+        g.fill(lx + theme.borderWidth, cy + theme.borderWidth, lx + lw - theme.borderWidth, cy + 22, Colors.withAlpha(Colors.darken(accent, 0.35f), 0.9f * t))
+        if (mon.shiny && theme.animMs > 0L) Draw.glint(g, lx, cy, lw, panelH, 3000L)
+        var y = cy + 7
         g.pose().pushPose()
-        g.pose().translate((lx + 8).toFloat(), y.toFloat(), 0f)
-        g.pose().scale(nameScale, nameScale, 1f)
-        g.drawString(font, (if (mon.shiny) "★ " else "") + font.plainSubstrByWidth(mon.species, 100), 0, 0, if (mon.shiny) theme.gold else theme.text, true)
+        g.pose().translate((lx + 7).toFloat(), y.toFloat(), 0f)
+        g.pose().scale(1.2f, 1.2f, 1f)
+        g.drawString(font, (if (mon.shiny) "★ " else "") + font.plainSubstrByWidth(mon.species, 95), 0, 0, if (mon.shiny) theme.gold else theme.text, true)
         g.pose().popPose()
-        y += 14
-        g.drawString(font, Component.translatable("cobbleverseplus.team.level", mon.level), lx + 8, y, theme.textDim, false)
-        y += 12
-        var chipX = lx + 8
-        for (type in mon.types) chipX += chip(g, chipX, y, type) + 3
+        val lvl = Component.translatable("cobbleverseplus.team.level", mon.level).string
+        g.drawString(font, lvl, lx + lw - 7 - font.width(lvl), cy + 8, 0xFFFFFFFF.toInt(), true)
+        y = cy + 26
+        var chipX = lx + 7
+        for (type in mon.types) chipX += Icons.typeChip(g, chipX, y, type) + 3
+        mon.heldItem?.let { Icons.item(g, it, (lx + lw - 23).toFloat(), (y - 3).toFloat(), 1f) }
         y += 16
 
         val eff = Natures.effect(mon.nature)
         natureName(mon.nature)?.let { n ->
-            g.drawString(font, Component.translatable("cobbleverseplus.detail.nature", n), lx + 8, y, theme.text, false)
+            g.drawString(font, Component.translatable("cobbleverseplus.detail.nature", n), lx + 7, y, theme.text, false)
             y += 10
             if (eff != null) {
-                val up = Component.translatable("cobbleverseplus.stat.${eff.first}").string
-                val down = Component.translatable("cobbleverseplus.stat.${eff.second}").string
-                g.drawString(font, "▲ $up", lx + 14, y, 0xFFF87171.toInt(), false)
-                g.drawString(font, "▼ $down", lx + 70, y, 0xFF60A5FA.toInt(), false)
+                g.drawString(font, "▲ ${stat(eff.first)}", lx + 12, y, 0xFFF87171.toInt(), false)
+                g.drawString(font, "▼ ${stat(eff.second)}", lx + 70, y, 0xFF60A5FA.toInt(), false)
                 y += 10
             }
         }
         mon.ability?.let {
-            g.drawString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.detail.ability", it).string, lw - 16), lx + 8, y, theme.text, false)
-            y += 12
+            g.drawString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.detail.ability", it).string, lw - 14), lx + 7, y, theme.text, false)
+            y += 11
         }
-
-        g.drawString(font, "${mon.hp}/${mon.maxHp}", lx + 8, y, theme.text, false)
-        y += 10
-        Draw.bar(g, lx + 8, y, lw - 16, 4, mon.hpFraction, mon.hpFraction, Colors.hp(mon.hpFraction))
-        y += 10
+        mon.friendship?.let {
+            g.drawString(font, Component.translatable("cobbleverseplus.detail.friendship", it), lx + 7, y, theme.textDim, false)
+            Draw.bar(g, lx + 80, y + 2, lw - 88, 4, it / 255f * t, it / 255f, 0xFFF472B6.toInt())
+            y += 11
+        }
+        g.drawString(font, "${mon.hp}/${mon.maxHp}", lx + 7, y, theme.text, false)
+        Draw.bar(g, lx + 60, y + 2, lw - 68, 4, mon.hpFraction * t, mon.hpFraction, Colors.hp(mon.hpFraction))
+        y += 13
 
         if (mon.moves.isNotEmpty()) {
-            g.drawString(font, Component.translatable("cobbleverseplus.detail.moves"), lx + 8, y, theme.textDim, false)
-            y += 10
+            g.drawString(font, Component.translatable("cobbleverseplus.detail.moves"), lx + 7, y, theme.accent2, true)
+            y += 11
             for (m in mon.moves.take(4)) {
-                g.fill(lx + 10, y + 1, lx + 14, y + 7, TypePalette.color(m.type))
-                g.drawString(font, font.plainSubstrByWidth(m.name, lw - 30), lx + 18, y, theme.text, false)
-                y += 10
+                m.type?.let { Icons.typeChip(g, lx + 7, y - 1, it, compact = true) }
+                g.drawString(font, font.plainSubstrByWidth(m.name, lw - 30), lx + 22, y + 1, theme.text, false)
+                y += 12
             }
         }
 
-        // Columna derecha: IVs y EVs
-        val rx = cx + lw + 8 + slide
-        val rw = cw - lw - 8
-        Draw.panel(g, rx, cy, rw, ch - 30, theme, theme.border, t)
-        var ry = cy + 8
+        // Derecha: IVs y EVs con contadores
+        val rx = cx + lw + 6 + slide
+        val rw = cw - lw - 6
+        Draw.panel(g, rx, cy, rw, panelH, theme, theme.border, t)
+        var ry = cy + 7
         if (mon.ivs.isEmpty()) {
-            g.drawString(font, Component.translatable("cobbleverseplus.detail.no_ivs"), rx + 8, ry, theme.textDim, false)
+            g.drawString(font, Component.translatable("cobbleverseplus.detail.no_ivs"), rx + 7, ry, theme.textDim, false)
             return
         }
         val ivTotal = Stats.ORDER.sumOf { mon.ivs[it] ?: 0 }
-        g.drawString(font, Component.translatable("cobbleverseplus.detail.ivs", ivTotal), rx + 8, ry, theme.accent2, true)
+        g.drawString(font, Component.translatable("cobbleverseplus.detail.ivs", Anim.countUp(ivTotal, detailSince)), rx + 7, ry, theme.accent2, true)
         val judge = Component.translatable("cobbleverseplus.judge.${Stats.judgeKey(ivTotal)}").string
-        g.drawString(font, judge, rx + rw - 8 - font.width(judge), ry, theme.gold, true)
+        g.drawString(font, judge, rx + rw - 7 - font.width(judge), ry, theme.gold, true)
         ry += 13
-        val labelW = 46
-        for (stat in Stats.ORDER) {
-            val v = mon.ivs[stat] ?: 0
-            val labelColor = when (stat) {
+        for ((i, s) in Stats.ORDER.withIndex()) {
+            val v = mon.ivs[s] ?: 0
+            val grow = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(detailSince + i * 50L, 400L)) else 1f
+            val labelColor = when (s) {
                 eff?.first -> 0xFFF87171.toInt()
                 eff?.second -> 0xFF60A5FA.toInt()
                 else -> theme.text
             }
-            g.drawString(font, Component.translatable("cobbleverseplus.stat.$stat"), rx + 8, ry, labelColor, false)
-            val bx = rx + 8 + labelW
-            val bw = rw - 16 - labelW - 30
+            g.drawString(font, stat(s), rx + 7, ry, labelColor, false)
             val f = v / 31f
-            Draw.bar(g, bx, ry + 2, bw, 5, f * t, f * t, if (v >= 31) theme.gold else Colors.mix(0xFFF87171.toInt(), 0xFF4ADE80.toInt(), f))
+            Draw.bar(g, rx + 50, ry + 2, rw - 86, 5, f * grow, f * grow, if (v >= 31) theme.gold else Colors.mix(0xFFF87171.toInt(), 0xFF4ADE80.toInt(), f))
             val txt = if (v >= 31) "★31" else "$v"
-            g.drawString(font, txt, rx + rw - 8 - font.width(txt), ry, if (v >= 31) theme.gold else theme.text, false)
+            g.drawString(font, txt, rx + rw - 7 - font.width(txt), ry, if (v >= 31) theme.gold else theme.text, false)
             ry += 11
         }
-
         ry += 4
         val evTotal = Stats.ORDER.sumOf { mon.evs[it] ?: 0 }
-        g.drawString(font, Component.translatable("cobbleverseplus.detail.evs", evTotal), rx + 8, ry, theme.accent2, true)
+        g.drawString(font, Component.translatable("cobbleverseplus.detail.evs", Anim.countUp(evTotal, detailSince)), rx + 7, ry, theme.accent2, true)
         ry += 13
-        for (stat in Stats.ORDER) {
-            val v = mon.evs[stat] ?: 0
-            g.drawString(font, Component.translatable("cobbleverseplus.stat.$stat"), rx + 8, ry, theme.text, false)
-            val bx = rx + 8 + labelW
-            val bw = rw - 16 - labelW - 30
-            Draw.bar(g, bx, ry + 2, bw, 5, (v / 252f) * t, (v / 252f) * t, theme.accent)
-            g.drawString(font, "$v", rx + rw - 8 - font.width("$v"), ry, theme.text, false)
+        for ((i, s) in Stats.ORDER.withIndex()) {
+            val v = mon.evs[s] ?: 0
+            val grow = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(detailSince + 200L + i * 50L, 400L)) else 1f
+            g.drawString(font, stat(s), rx + 7, ry, theme.text, false)
+            Draw.bar(g, rx + 50, ry + 2, rw - 86, 5, v / 252f * grow, v / 252f * grow, theme.accent)
+            g.drawString(font, "$v", rx + rw - 7 - font.width("$v"), ry, theme.text, false)
             ry += 11
         }
     }
+
+    private fun stat(s: String) = Component.translatable("cobbleverseplus.stat.$s").string
 
     // ================================================================== Cobertura
 
@@ -468,60 +539,246 @@ class HubScreen(
         val theme = Themes.current()
         val members = party?.filterNotNull().orEmpty()
         if (members.isEmpty()) return centered(g, "cobbleverseplus.team.unavailable")
-
         val cols = 6
         val gap = 4
         val tw = (cw - gap * (cols - 1)) / cols
-        val th = 34
+        val th = 36
         val uncovered = ArrayList<String>()
         val shared = ArrayList<Pair<String, Int>>()
+        val bad = if (ConfigManager.config.colorblind) 0xFFFB923C.toInt() else 0xFFF87171.toInt()
+        val good = if (ConfigManager.config.colorblind) 0xFF60A5FA.toInt() else 0xFF4ADE80.toInt()
 
         TypeChart.TYPES.forEachIndexed { i, type ->
+            val ri = if (theme.animMs > 0L) Anim.easeOutBack(Anim.progress(tabSwitchAt + i * 20L, 260L)) else 1f
             val x = cx + (i % cols) * (tw + gap)
             val y = cy + (i / cols) * (th + gap)
-            // Defensa: cuántos miembros sufren / resisten un ataque de este tipo
             val weak = members.count { TypeChart.multiplier(type, it.types) > 1f }
             val resist = members.count { TypeChart.multiplier(type, it.types) < 1f }
-            // Ataque: ¿alguien pega súper eficaz a un Pokémon de tipo puro [type]?
-            val covered = members.any { m ->
-                val attacks = m.moves.mapNotNull { it.type }.ifEmpty { m.types }
-                TypeChart.best(attacks, listOf(type)) > 1f
-            }
+            val covered = members.any { m -> TypeChart.best(m.moves.mapNotNull { it.type }.ifEmpty { m.types }, listOf(type)) > 1f }
             if (!covered) uncovered += type
-            if (weak >= 3 && resist == 0) shared += type to weak
-
-            val color = TypePalette.color(type)
             val danger = weak >= 3 && resist == 0
-            Draw.roundedRect(g, x, y, tw, th, theme.radius, Colors.withAlpha(Colors.darken(color, 0.55f), fade))
-            Draw.roundedBorder(g, x, y, tw, th, theme.radius, 1, if (danger) 0xFFF87171.toInt() else Colors.withAlpha(color, fade))
-            g.fill(x + 1, y + 1, x + tw - 1, y + 12, Colors.withAlpha(color, fade))
+            if (danger) shared += type to weak
+
+            g.pose().pushPose()
+            g.pose().translate((x + tw / 2).toFloat(), (y + th / 2).toFloat(), 0f)
+            g.pose().scale(ri, ri, 1f)
+            g.pose().translate(-(tw / 2).toFloat(), -(th / 2).toFloat(), 0f)
+            val color = TypePalette.color(type)
+            Draw.roundedRect(g, 0, 0, tw, th, theme.radius, Colors.darken(color, 0.6f))
+            g.fill(1, 1, tw - 1, 13, color)
+            Icons.type(g, type, 2, 2)
             val label = Component.translatableWithFallback("cobbleverseplus.type.$type", type).string
-            g.drawString(font, font.plainSubstrByWidth(label, tw - 14), x + 4, y + 3, 0xFFFFFFFF.toInt(), true)
-            if (covered) g.drawString(font, "✔", x + tw - 9, y + 3, 0xFFFFFFFF.toInt(), true)
-            val bad = if (ConfigManager.config.colorblind) 0xFFFB923C.toInt() else 0xFFF87171.toInt()
-            val good = if (ConfigManager.config.colorblind) 0xFF60A5FA.toInt() else 0xFF4ADE80.toInt()
-            g.drawString(font, "▼$weak", x + 4, y + 20, if (weak > 0) bad else theme.textDim, true)
+            g.drawString(font, font.plainSubstrByWidth(label, tw - 24), 13, 3, 0xFFFFFFFF.toInt(), true)
+            if (covered) g.drawString(font, "✔", tw - 9, 3, 0xFFFFFFFF.toInt(), true)
+            val borderColor = if (danger) (if (theme.animMs > 0L) Colors.withAlpha(bad, 0.5f + 0.5f * Anim.pulse(900L)) else bad) else color
+            Draw.roundedBorder(g, 0, 0, tw, th, theme.radius, 1, borderColor)
+            g.drawString(font, "▼$weak", 4, 21, if (weak > 0) bad else theme.textDim, true)
             val rs = "▲$resist"
-            g.drawString(font, rs, x + tw - 4 - font.width(rs), y + 20, if (resist > 0) good else theme.textDim, true)
+            g.drawString(font, rs, tw - 4 - font.width(rs), 21, if (resist > 0) good else theme.textDim, true)
+            g.pose().popPose()
         }
 
         var y = cy + 3 * (th + gap) + 4
-        g.drawString(font, Component.translatable("cobbleverseplus.coverage.legend"), cx, y, theme.textDim, false)
+        g.drawString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.coverage.legend").string, cw), cx, y, theme.textDim, false)
         y += 12
         if (shared.isNotEmpty()) {
             val names = shared.joinToString(", ") { (t, n) -> "${typeName(t)} ($n)" }
-            g.drawString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.coverage.shared", names).string, cw), cx, y, 0xFFF87171.toInt(), false)
+            g.drawString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.coverage.shared", names).string, cw), cx, y, bad, false)
             y += 11
         }
         val missing = if (uncovered.isEmpty()) Component.translatable("cobbleverseplus.coverage.full").string
         else Component.translatable("cobbleverseplus.coverage.missing", uncovered.joinToString(", ") { typeName(it) }).string
-        g.drawString(font, font.plainSubstrByWidth(missing, cw), cx, y, if (uncovered.isEmpty()) 0xFF4ADE80.toInt() else theme.gold, false)
+        g.drawString(font, font.plainSubstrByWidth(missing, cw), cx, y, if (uncovered.isEmpty()) good else theme.gold, false)
         if (members.all { it.moves.isEmpty() }) {
             g.drawString(font, Component.translatable("cobbleverseplus.coverage.stab_only"), cx, y + 11, theme.textDim, false)
         }
     }
 
     private fun typeName(t: String) = Component.translatableWithFallback("cobbleverseplus.type.$t", t).string
+
+    // ================================================================== Medallas
+
+    private fun drawMedals(g: GuiGraphics) {
+        val theme = Themes.current()
+        val all = ProgressTracker.badges()
+        if (all.isEmpty()) return centered(g, "cobbleverseplus.medals.none")
+        val obtained = BadgeStore.obtained()
+        val got = all.count { it.id in obtained }
+
+        g.drawString(font, Component.translatable("cobbleverseplus.medals.count", Anim.countUp(got, tabSwitchAt), all.size), cx, cy, theme.gold, true)
+        Draw.bar(g, cx + 110, cy + 2, cw - 110, 5, got / all.size.toFloat() * fade, got / all.size.toFloat(), theme.gold)
+
+        val cell = 36
+        val cols = maxOf(1, cw / cell)
+        val rowsVisible = (ch - 30) / (cell + 4)
+        val totalRows = (all.size + cols - 1) / cols
+        scroll = scroll.coerceIn(0, maxOf(0, totalRows - rowsVisible))
+        val gridY = cy + 16
+        val fmt = SimpleDateFormat("dd/MM/yyyy")
+        var hoverText: Component? = null
+
+        for ((i, badge) in all.withIndex()) {
+            val row = i / cols - scroll
+            if (row < 0 || row >= rowsVisible) continue
+            val x = cx + (i % cols) * cell
+            val y = gridY + row * (cell + 4)
+            val has = badge.id in obtained
+            val ri = if (theme.animMs > 0L) Anim.easeOutBack(Anim.progress(tabSwitchAt + i * 25L, 300L)) else 1f
+            Draw.roundedRect(g, x, y, cell - 4, cell - 4, theme.radius, if (has) Colors.withAlpha(Colors.darken(theme.gold, 0.6f), 0.9f) else theme.panelBgAlt)
+            Draw.roundedBorder(g, x, y, cell - 4, cell - 4, theme.radius, 1, if (has) theme.gold else Colors.withAlpha(theme.textDim, 0.4f))
+            val s = 1.4f * ri
+            Icons.item(g, badge.stack, x + (cell - 4) / 2f - 8 * s, y + (cell - 4) / 2f - 8 * s, s)
+            if (!has) {
+                // Silueta: oscurecer encima del objeto
+                g.pose().pushPose()
+                g.pose().translate(0f, 0f, 300f)
+                g.fill(x + 1, y + 1, x + cell - 5, y + cell - 5, 0xD0101018.toInt())
+                g.drawCenteredString(font, "?", x + (cell - 4) / 2, y + (cell - 4) / 2 - 4, theme.textDim)
+                g.pose().popPose()
+            } else if (theme.animMs > 0L) {
+                g.pose().pushPose()
+                g.pose().translate(0f, 0f, 300f)
+                Draw.glint(g, x, y, cell - 4, cell - 4, 3000L + i * 137L, 0x60FFFFFF)
+                g.pose().popPose()
+            }
+            if (hovering(x, y, cell - 4, cell - 4)) {
+                hoverText = if (has) {
+                    badge.stack.hoverName.copy().append(Component.literal("\n" + fmt.format(Date(obtained[badge.id] ?: 0L))))
+                } else Component.translatable("cobbleverseplus.medals.locked")
+            }
+        }
+        hoverText?.let { setTooltipForNextRenderPass(it) }
+        if (totalRows > rowsVisible) {
+            g.drawString(font, "⇅", cx + cw - 8, py + ph - 18, theme.textDim, false)
+        }
+    }
+
+    // ================================================================== Entrenador
+
+    private fun drawTrainer(g: GuiGraphics) {
+        val theme = Themes.current()
+        val mc = minecraft ?: return
+        val player = mc.player ?: return
+        val s = StatsStore.stats
+        val dex = CobblemonBridge.dexSummary()
+        val badges = BadgeStore.obtained().size
+
+        // Tarjeta
+        val cardH = 86
+        Draw.panel(g, cx, cy, cw, cardH, theme, theme.gold, fade, headerHeight = 0)
+        g.fillGradient(cx + 2, cy + 2, cx + cw - 2, cy + 30, Colors.withAlpha(theme.header, 0.85f), Colors.withAlpha(theme.headerEnd, 0.4f))
+        if (theme.animMs > 0L) Draw.glint(g, cx, cy, cw, cardH, 4000L, 0x30FFFFFF)
+        PlayerFaceRenderer.draw(g, player.skin, cx + 10, cy + 10, 40)
+        Draw.roundedBorder(g, cx + 9, cy + 9, 42, 42, 1, 1, theme.gold)
+        g.pose().pushPose()
+        g.pose().translate((cx + 60).toFloat(), (cy + 10).toFloat(), 0f)
+        g.pose().scale(1.5f, 1.5f, 1f)
+        g.drawString(font, player.name, 0, 0, 0xFFFFFFFF.toInt(), true)
+        g.pose().popPose()
+        val hours = s.playSeconds / 3600
+        val minutes = (s.playSeconds % 3600) / 60
+        g.drawString(font, Component.translatable("cobbleverseplus.trainer.time", hours, minutes), cx + 60, cy + 26, theme.text, false)
+
+        // Equipo en miniatura
+        var tx = cx + 60
+        party?.filterNotNull()?.forEach { m ->
+            m.primaryType?.let { Icons.typeChip(g, tx, cy + 40, it, compact = true) }
+            tx += 14
+        }
+        // Medallas en fila
+        val obtainedIds = BadgeStore.obtained().keys
+        var bx = cx + 60
+        for (b in ProgressTracker.badges().filter { it.id in obtainedIds }.take(12)) {
+            Icons.item(g, b.stack, bx.toFloat(), (cy + 56).toFloat(), 1f)
+            bx += 18
+        }
+        if (obtainedIds.isEmpty()) g.drawString(font, Component.translatable("cobbleverseplus.trainer.no_badges"), cx + 60, cy + 60, theme.textDim, false)
+
+        // Cifras con contador
+        val tiles = listOf(
+            "captures" to s.captures, "shinies" to s.shiniesSeen, "legendaries" to s.legendariesSeen,
+            "battles" to s.battles, "badges" to badges, "dex" to (dex?.caught ?: 0),
+        )
+        val tw = (cw - 5 * 4) / 6
+        tiles.forEachIndexed { i, (key, value) ->
+            val x = cx + i * (tw + 4)
+            val y = cy + cardH + 6
+            Draw.roundedRect(g, x, y, tw, 30, theme.radius, theme.panelBgAlt)
+            val v = "${Anim.countUp(value, tabSwitchAt + i * 60L)}"
+            g.drawCenteredString(font, v, x + tw / 2, y + 5, theme.gold)
+            g.drawCenteredString(font, font.plainSubstrByWidth(Component.translatable("cobbleverseplus.trainer.$key").string, tw - 4), x + tw / 2, y + 18, theme.textDim)
+        }
+
+        // Logros
+        val ay = cy + cardH + 44
+        val unlocked = s.achievements
+        g.drawString(font, Component.translatable("cobbleverseplus.trainer.achievements", unlocked.size, Achievements.ALL.size), cx, ay, theme.accent2, true)
+        val size = 22
+        val perRow = maxOf(1, cw / (size + 3))
+        var hoverText: Component? = null
+        Achievements.ALL.forEachIndexed { i, a ->
+            val x = cx + (i % perRow) * (size + 3)
+            val y = ay + 12 + (i / perRow) * (size + 3)
+            val has = a.id in unlocked
+            Draw.roundedRect(g, x, y, size, size, 2, if (has) Colors.withAlpha(Colors.darken(theme.gold, 0.55f), 0.9f) else theme.panelBgAlt)
+            Draw.roundedBorder(g, x, y, size, size, 2, 1, if (has) theme.gold else Colors.withAlpha(theme.textDim, 0.3f))
+            Icons.item(g, Icons.stack(a.icon), (x + 3).toFloat(), (y + 3).toFloat(), 1f)
+            if (!has) {
+                g.pose().pushPose()
+                g.pose().translate(0f, 0f, 300f)
+                g.fill(x + 1, y + 1, x + size - 1, y + size - 1, 0xC0101018.toInt())
+                g.pose().popPose()
+            }
+            if (hovering(x, y, size, size)) {
+                hoverText = Component.translatable("cobbleverseplus.achievement.${a.id}")
+                    .append("\n").append(Component.translatable("cobbleverseplus.achievement.${a.id}.desc"))
+            }
+        }
+        hoverText?.let { setTooltipForNextRenderPass(it) }
+    }
+
+    // ================================================================== Diario
+
+    private fun drawJournal(g: GuiGraphics) {
+        val theme = Themes.current()
+        val entries = Journal.entries
+        if (entries.isEmpty()) return centered(g, "cobbleverseplus.journal.empty")
+        val rowH = 20
+        val visible = (ch - 6) / rowH
+        scroll = scroll.coerceIn(0, maxOf(0, entries.size - visible))
+        val fmt = SimpleDateFormat("dd/MM HH:mm")
+        for ((i, e) in entries.drop(scroll).take(visible).withIndex()) {
+            val y = cy + i * rowH
+            val ri = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(tabSwitchAt + i * 30L, 250L)) else 1f
+            val x = cx + ((1f - ri) * 14).toInt()
+            val color = when (e.kind) {
+                "shiny_capture", "shiny_seen" -> theme.gold
+                "legend_seen", "achievement", "badge" -> theme.accent2
+                else -> e.type?.let { TypePalette.color(it) } ?: theme.accent
+            }
+            Draw.roundedRect(g, x, y, cw, rowH - 2, 2, Colors.withAlpha(theme.panelBgAlt, ri))
+            g.fill(x, y, x + 3, y + rowH - 2, color)
+            Icons.item(g, Icons.stack(journalIcon(e.kind)), (x + 6).toFloat(), (y + 1).toFloat(), 1f)
+            val label = Component.translatable("cobbleverseplus.journal.${e.kind}").string
+            g.drawString(font, label, x + 26, y + 2, color, true)
+            g.drawString(font, font.plainSubstrByWidth(e.text, cw - 150), x + 26, y + 10, theme.text, false)
+            val date = fmt.format(Date(e.time))
+            g.drawString(font, date, x + cw - 6 - font.width(date), y + 2, theme.textDim, false)
+            val pos = "${e.x}, ${e.y}, ${e.z}"
+            g.drawString(font, pos, x + cw - 6 - font.width(pos), y + 10, Colors.withAlpha(theme.textDim, 0.7f), false)
+        }
+    }
+
+    private fun journalIcon(kind: String) = when (kind) {
+        "capture" -> "cobblemon:poke_ball"
+        "shiny_capture" -> "cobblemon:ultra_ball"
+        "shiny_seen" -> "minecraft:glowstone_dust"
+        "legend_seen" -> "minecraft:nether_star"
+        "evolution" -> "cobblemon:shiny_stone"
+        "badge" -> "minecraft:gold_ingot"
+        "achievement" -> "minecraft:experience_bottle"
+        else -> "minecraft:paper"
+    }
 
     // ================================================================== Progreso
 
@@ -533,44 +790,42 @@ class HubScreen(
             g.drawString(font, Component.translatable("cobbleverseplus.progress.unavailable"), cx, y, theme.textDim, false)
             y += 14
         } else {
-            g.drawString(font, Component.translatable("cobbleverseplus.progress.totals", dex.seen, dex.caught), cx, y, theme.accent2, true)
+            g.drawString(font, Component.translatable("cobbleverseplus.progress.totals", Anim.countUp(dex.seen, tabSwitchAt), Anim.countUp(dex.caught, tabSwitchAt)), cx, y, theme.accent2, true)
             y += 14
-            val nameW = 52
             val half = (cw - 8) / 2
             dex.regions.forEachIndexed { i, r ->
-                val col = i % 2
-                val row = i / 2
-                val x = cx + col * (half + 8)
-                val ry = y + row * 18
+                val x = cx + (i % 2) * (half + 8)
+                val ry = y + (i / 2) * 17
+                val grow = if (theme.animMs > 0L) Anim.easeOutCubic(Anim.progress(tabSwitchAt + i * 50L, 500L)) else 1f
                 g.drawString(font, Component.translatable("cobbleverseplus.region.${r.key}"), x, ry + 1, theme.text, false)
-                val bx = x + nameW
-                val bw = half - nameW - 52
-                Draw.bar(g, bx, ry + 3, bw, 5, r.caught.toFloat() / r.total, r.seen.toFloat() / r.total, theme.accent)
+                Draw.bar(g, x + 50, ry + 3, half - 100, 5, r.caught.toFloat() / r.total * grow, r.seen.toFloat() / r.total * grow, theme.accent)
                 val txt = "${r.caught}/${r.total}"
                 g.drawString(font, txt, x + half - font.width(txt), ry + 1, if (r.caught >= r.total) theme.gold else theme.textDim, false)
             }
-            y += ((dex.regions.size + 1) / 2) * 18 + 6
+            y += ((dex.regions.size + 1) / 2) * 17 + 4
         }
 
-        val s = StatsStore.stats
+        // Encuentros más frecuentes y objetivo de caza
         g.fill(cx, y, cx + cw, y + 1, Colors.withAlpha(theme.border, 0.5f))
-        y += 6
-        val items = listOf(
-            "captures" to s.captures, "shinies" to s.shiniesSeen, "legendaries" to s.legendariesSeen,
-            "battles" to s.battles, "level_ups" to s.levelUps, "evolutions" to s.evolutions,
-        )
-        val colW = cw / 3
-        items.forEachIndexed { i, (key, value) ->
-            val x = cx + (i % 3) * colW
-            val iy = y + (i / 3) * 22
-            g.drawString(font, "$value", x, iy, theme.gold, true)
-            g.drawString(font, Component.translatable("cobbleverseplus.progress.$key"), x, iy + 10, theme.textDim, false)
+        y += 5
+        val s = StatsStore.stats
+        g.drawString(font, Component.translatable("cobbleverseplus.progress.encounters"), cx, y, theme.accent2, true)
+        s.huntTarget?.let {
+            val t = Component.translatable("cobbleverseplus.hunt.badge", it.replaceFirstChar { c -> c.uppercaseChar() }, s.encounters[it] ?: 0).string
+            g.drawString(font, t, cx + cw - font.width(t), y, theme.gold, true)
         }
+        y += 12
+        val top = s.encounters.entries.sortedByDescending { it.value }.take(6)
+        val colW = cw / 3
+        top.forEachIndexed { i, e ->
+            val x = cx + (i % 3) * colW
+            val ey = y + (i / 3) * 11
+            g.drawString(font, font.plainSubstrByWidth("${e.key.replaceFirstChar { it.uppercaseChar() }}: ${e.value}", colW - 4), x, ey, theme.text, false)
+        }
+        if (top.isEmpty()) g.drawString(font, "—", cx, y, theme.textDim, false)
     }
 
     // ================================================================== Sonda
-
-    private val probeVisibleLines get() = (ch - 34) / 10
 
     private fun drawProbe(g: GuiGraphics) {
         val theme = Themes.current()
@@ -579,9 +834,9 @@ class HubScreen(
             g.drawString(font, Component.translatable("cobbleverseplus.probe.empty"), cx, cy, theme.textDim, false)
             return
         }
-        val maxLines = probeVisibleLines
-        probeScroll = probeScroll.coerceIn(0, maxOf(0, lines.size - maxLines))
-        lines.drop(probeScroll).take(maxLines).forEachIndexed { i, line ->
+        val maxLines = (ch - 30) / 10
+        scroll = scroll.coerceIn(0, maxOf(0, lines.size - maxLines))
+        lines.drop(scroll).take(maxLines).forEachIndexed { i, line ->
             val color = when {
                 line.startsWith("■") -> theme.accent2
                 line.contains("[ruta]") -> theme.gold
@@ -592,17 +847,16 @@ class HubScreen(
         if (lines.size > maxLines) {
             val trackH = maxLines * 10
             val thumbH = maxOf(8, trackH * maxLines / lines.size)
-            val thumbY = cy + (trackH - thumbH) * probeScroll / (lines.size - maxLines)
+            val thumbY = cy + (trackH - thumbH) * scroll / (lines.size - maxLines)
             g.fill(cx + cw - 3, cy, cx + cw - 1, cy + trackH, Colors.withAlpha(theme.border, 0.3f))
             g.fill(cx + cw - 3, thumbY, cx + cw - 1, thumbY + thumbH, theme.accent2)
-            val info = "${probeScroll + 1}–${minOf(lines.size, probeScroll + maxLines)} / ${lines.size}  ⇅"
-            g.drawString(font, info, cx + cw - font.width(info), py + ph - 21, theme.textDim, false)
         }
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        if (tab == HubTab.PROBE && scrollY != 0.0) {
-            probeScroll -= if (scrollY > 0) 3 else -3
+        if (tab in setOf(HubTab.PROBE, HubTab.JOURNAL, HubTab.MEDALS) && scrollY != 0.0) {
+            val step = if (tab == HubTab.PROBE) 3 else 1
+            scroll -= if (scrollY > 0) step else -step
             return true
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
@@ -612,9 +866,6 @@ class HubScreen(
 
     private fun drawSettingsFooter(g: GuiGraphics) {
         val rows = (settings.size + 2) / 3
-        g.drawString(font, Component.translatable("cobbleverseplus.settings.hint"), cx, cy + rows * 22 + 6, Themes.current().textDim, false)
+        g.drawString(font, Component.translatable("cobbleverseplus.settings.hint"), cx, cy + rows * 21 + 4, Themes.current().textDim, false)
     }
-
-    @Suppress("unused")
-    private fun effColor(m: Float) = HudOverlay.effColor(m, Themes.current(), true)
 }

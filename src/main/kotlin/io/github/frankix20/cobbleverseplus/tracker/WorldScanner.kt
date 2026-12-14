@@ -3,7 +3,9 @@ package io.github.frankix20.cobbleverseplus.tracker
 import io.github.frankix20.cobbleverseplus.compat.CobblemonBridge
 import io.github.frankix20.cobbleverseplus.compat.WorldMonView
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
+import io.github.frankix20.cobbleverseplus.config.Journal
 import io.github.frankix20.cobbleverseplus.config.StatsStore
+import io.github.frankix20.cobbleverseplus.ui.Icons
 import io.github.frankix20.cobbleverseplus.data.SpecialSpecies
 import io.github.frankix20.cobbleverseplus.fx.Effects
 import io.github.frankix20.cobbleverseplus.ui.CvpToasts
@@ -18,7 +20,7 @@ import net.minecraft.world.phys.HitResult
 import java.util.UUID
 
 /** Aviso activo de spawn raro (dibuja una flecha en el HUD mientras dure). */
-data class RareAlert(val mon: WorldMonView, val kind: String, val color: Int, val expiresAt: Long)
+data class RareAlert(val mon: WorldMonView, val kind: String, val color: Int, val expiresAt: Long, val createdAt: Long = System.currentTimeMillis())
 
 /**
  * Escanea Pokémon cercanos: avisos de spawn raro, auras y el objetivo de la ficha al apuntar.
@@ -32,6 +34,7 @@ object WorldScanner {
     val alerts = ArrayList<RareAlert>()
 
     private val alerted = HashSet<UUID>()
+    private val encountered = HashSet<UUID>()
     private var ticks = 0
 
     private const val SCAN_RANGE = 64.0
@@ -56,16 +59,33 @@ object WorldScanner {
         lookTarget = null
         alerts.clear()
         alerted.clear()
+        encountered.clear()
     }
 
     private fun scan(mc: Minecraft) {
         nearby = CobblemonBridge.nearby(mc, SCAN_RANGE)
         val cfg = ConfigManager.config
-        if (!cfg.rareAlerts) return
         val theme = Themes.current()
+        val target = StatsStore.stats.huntTarget
         for (m in nearby) {
             if (m.wild == false) continue
             val uuid = m.entity.uuid
+            if (encountered.add(uuid)) {
+                StatsStore.touch { encounters[m.speciesId] = (encounters[m.speciesId] ?: 0) + 1 }
+                if (target != null && m.speciesId.equals(target, ignoreCase = true) && !(m.shiny && cfg.alertShiny)) {
+                    alerted += uuid
+                    val dist = mc.player!!.distanceTo(m.entity).toInt()
+                    CvpToasts.show(
+                        Component.translatable("cobbleverseplus.alert.hunt"),
+                        Component.translatable("cobbleverseplus.alert.body", m.species, m.level, dist),
+                        theme.accent2, durationMs = 7000L, sound = false, icon = Icons.stack("minecraft:spyglass"),
+                    )
+                    Effects.sound(SoundEvents.NOTE_BLOCK_CHIME.value(), 1.2f, 0.8f)
+                    if (cfg.alertArrow) alerts += RareAlert(m, "hunt", theme.accent2, System.currentTimeMillis() + 20_000L)
+                    continue
+                }
+            }
+            if (!cfg.rareAlerts) continue
             if (uuid in alerted) continue
             val special = SpecialSpecies.classify(m.speciesId, m.labels)
             val shiny = m.shiny && cfg.alertShiny
@@ -93,7 +113,10 @@ object WorldScanner {
                 color,
                 durationMs = 7000L,
                 sound = false,
+                icon = Icons.stack(if (m.shiny) "minecraft:glowstone_dust" else "minecraft:nether_star"),
+                special = true,
             )
+            Journal.add(if (m.shiny) "shiny_seen" else "legend_seen", "${m.species} · Nv. ${m.level}", m.primaryType)
             Effects.sound(SoundEvents.AMETHYST_BLOCK_CHIME, if (m.shiny) 1.6f else 0.8f, 0.9f)
             Effects.sound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.7f, 0.4f)
             if (cfg.alertArrow) alerts += RareAlert(m, kind, color, System.currentTimeMillis() + 20_000L)

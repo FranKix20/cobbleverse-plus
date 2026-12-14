@@ -30,6 +30,10 @@ object Anim {
         return ((sin(phase * 2.0 * PI) + 1.0) / 2.0).toFloat()
     }
 
+    /** Número que "sube" desde 0 hasta [value] durante [durationMs] (estilo tragamonedas). */
+    fun countUp(value: Int, startMs: Long, durationMs: Long = 700L): Int =
+        if (durationMs <= 0L) value else (value * easeOutCubic(progress(startMs, durationMs))).toInt()
+
     /** Factor de suavizado exponencial independiente del FPS. */
     fun smoothing(dtMs: Long, timeConstantMs: Float): Float =
         if (timeConstantMs <= 0f) 1f else (1f - exp(-dtMs / timeConstantMs))

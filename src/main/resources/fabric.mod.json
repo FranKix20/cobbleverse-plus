@@ -3,8 +3,10 @@
   "id": "cobbleverseplus",
   "version": "${version}",
   "name": "Cobbleverse Plus",
-  "description": "HUD, centro de equipo, avisos y efectos visuales para COBBLEVERSE (Cobblemon). Solo cliente.",
-  "authors": ["FranKix20"],
+  "description": "Centro Pokémon de bolsillo para COBBLEVERSE: HUD, avisos, asesor de equipo, medallas, inventario mejorado y efectos. Solo cliente.",
+  "authors": [
+    "FranKix20"
+  ],
   "contact": {
     "sources": "https://github.com/FranKix20/cobbleverse-plus"
   },
@@ -12,10 +14,16 @@
   "environment": "client",
   "entrypoints": {
     "client": [
-      { "adapter": "kotlin", "value": "io.github.frankix20.cobbleverseplus.CobbleversePlusClient" }
+      {
+        "adapter": "kotlin",
+        "value": "io.github.frankix20.cobbleverseplus.CobbleversePlusClient"
+      }
     ],
     "modmenu": [
-      { "adapter": "kotlin", "value": "io.github.frankix20.cobbleverseplus.compat.ModMenuIntegration" }
+      {
+        "adapter": "kotlin",
+        "value": "io.github.frankix20.cobbleverseplus.compat.ModMenuIntegration"
+      }
     ]
   },
   "depends": {
@@ -28,5 +36,8 @@
   },
   "suggests": {
     "modmenu": "*"
-  }
+  },
+  "mixins": [
+    "cobbleverseplus.mixins.json"
+  ]
 }

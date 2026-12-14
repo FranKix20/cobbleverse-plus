@@ -3,7 +3,9 @@ package io.github.frankix20.cobbleverseplus.tracker
 import io.github.frankix20.cobbleverseplus.compat.CobblemonBridge
 import io.github.frankix20.cobbleverseplus.compat.MonView
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
+import io.github.frankix20.cobbleverseplus.config.Journal
 import io.github.frankix20.cobbleverseplus.config.StatsStore
+import io.github.frankix20.cobbleverseplus.ui.Icons
 import io.github.frankix20.cobbleverseplus.fx.Effects
 import io.github.frankix20.cobbleverseplus.ui.CvpToasts
 import io.github.frankix20.cobbleverseplus.ui.theme.Themes
@@ -94,7 +96,11 @@ object PartyTracker {
     }
 
     private fun onCaptured(mc: Minecraft, m: MonView) {
-        StatsStore.update { captures++ }
+        StatsStore.update {
+            captures++
+            if (m.shiny) shinyGallery.add(0, "${m.species}|${System.currentTimeMillis()}|${m.primaryType ?: ""}")
+        }
+        Journal.add(if (m.shiny) "shiny_capture" else "capture", "${m.species} · Nv. ${m.level}", m.primaryType)
         if (!ConfigManager.config.captureCelebration) return
         val theme = Themes.current()
         val color = if (m.shiny) theme.gold else TypePalette.color(m.primaryType)
@@ -111,6 +117,8 @@ object PartyTracker {
             color,
             durationMs = 6000L,
             sound = false,
+            icon = Icons.stack(if (m.shiny) "cobblemon:ultra_ball" else "cobblemon:poke_ball"),
+            special = m.shiny,
         )
     }
 
@@ -124,12 +132,14 @@ object PartyTracker {
             Themes.current().accent2,
             durationMs = 3500L,
             sound = false,
+            icon = Icons.stack("cobblemon:rare_candy"),
         )
         Effects.sound(SoundEvents.PLAYER_LEVELUP, 1.4f, 0.25f)
     }
 
     private fun onEvolved(mc: Minecraft, prev: MonView, m: MonView) {
         StatsStore.update { evolutions++ }
+        Journal.add("evolution", "${prev.species} → ${m.species}", m.primaryType)
         if (!ConfigManager.config.levelUpAlerts) return
         val color = TypePalette.color(m.primaryType)
         mc.player?.let { Effects.burst(it, color, 60, gold = true) }
@@ -139,6 +149,8 @@ object PartyTracker {
             Themes.current().gold,
             durationMs = 6000L,
             sound = false,
+            icon = Icons.stack("cobblemon:shiny_stone"),
+            special = true,
         )
         Effects.sound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 0.4f)
     }

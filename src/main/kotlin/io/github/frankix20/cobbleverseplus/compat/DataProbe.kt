@@ -119,6 +119,21 @@ object DataProbe {
         section("Logros (posibles medallas / progreso)")
         out += advancementLines(mc)
 
+        section("Medallas (CobbleverseBadges)")
+        val badges = io.github.frankix20.cobbleverseplus.tracker.ProgressTracker.badges()
+        line("Registradas: ${badges.size}, obtenidas en este mundo: ${io.github.frankix20.cobbleverseplus.config.BadgeStore.obtained().size}")
+        line("Ejemplos: ${badges.take(8).joinToString { it.id }}")
+
+        section("Asesor (datos de aprendizaje)")
+        line(CobblemonBridge.learnsetDiagnostic())
+        line("Movimiento de prueba 'thunderbolt': ${CobblemonBridge.move("thunderbolt") ?: "NO encontrado"}")
+
+        section("Objetos de otros mods")
+        for (ns in listOf("tmcraft", "mega_showdown")) {
+            val ids = net.minecraft.core.registries.BuiltInRegistries.ITEM.keySet().filter { it.namespace == ns }
+            line("$ns: ${ids.size} objetos. Ejemplos: ${ids.take(6).joinToString { it.path }}")
+        }
+
         lastLines = out
         write(out)
         out.forEach { CobbleversePlusClient.LOGGER.info("[Sonda] {}", it) }

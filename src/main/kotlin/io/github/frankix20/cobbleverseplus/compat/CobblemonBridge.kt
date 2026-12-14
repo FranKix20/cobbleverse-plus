@@ -5,8 +5,28 @@ import io.github.frankix20.cobbleverseplus.data.Regions
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.item.ItemStack
 
-data class MoveView(val name: String, val type: String?)
+data class MoveView(val name: String, val type: String?, val id: String? = null)
+
+/** Datos de un movimiento (para tooltips de MT y el asesor). */
+data class MoveInfo(
+    val id: String,
+    val name: String,
+    val type: String?,
+    val power: Double,
+    val accuracy: Double,
+    val category: String,
+)
+
+/** Movimiento que un Pokémon puede aprender y cómo. */
+data class LearnableMove(val info: MoveInfo, val source: String, val level: Int?)
+
+data class AdvisorData(
+    val baseStats: Map<String, Int>,
+    val learnable: List<LearnableMove>,
+    val canEvolve: Boolean,
+)
 
 /** Vista inmutable de un Pokémon. El resto del mod nunca ve clases de Cobblemon. */
 data class MonView(
@@ -27,6 +47,8 @@ data class MonView(
     val experience: Int?,
     val labels: Set<String>,
     val dexNumber: Int?,
+    val heldItem: ItemStack?,
+    val friendship: Int?,
 ) {
     val types: List<String> get() = listOfNotNull(primaryType, secondaryType)
     val hpFraction: Float get() = if (maxHp > 0) hp.toFloat() / maxHp else 0f
@@ -153,6 +175,85 @@ object CobblemonBridge {
         out
     } ?: emptyMap()
 
+    // ------------------------------------------------------------------ Movimientos y asesor
+
+    private const val MOVES = "com.cobblemon.mod.common.api.moves.Moves"
+
+    private fun moveInfo(template: Any?): MoveInfo? {
+        if (template == null) return null
+        val id = Reflect.string(template, "name") ?: return null
+        val category = Reflect.string(Reflect.get(template, "damageCategory"), "name")
+            ?: Reflect.get(template, "damageCategory")?.toString() ?: "status"
+        return MoveInfo(
+            id = id,
+            name = Reflect.string(template, "displayName") ?: id,
+            type = typeName(Reflect.get(template, "elementalType")),
+            power = (Reflect.get(template, "power") as? Number)?.toDouble() ?: 0.0,
+            accuracy = (Reflect.get(template, "accuracy") as? Number)?.toDouble()?.let { if (it <= 0) 100.0 else it } ?: 100.0,
+            category = category.lowercase().substringAfter(':'),
+        )
+    }
+
+    /** Busca un movimiento por nombre interno (ej. "thunderbolt"). */
+    fun move(name: String): MoveInfo? = safe {
+        val api = Reflect.kotlinObject(MOVES) ?: return@safe null
+        moveInfo(Reflect.call(api, "getByName", name.lowercase().filter { it.isLetterOrDigit() }))
+    }
+
+    /** ¿Qué miembros del equipo pueden aprender este movimiento? (especie -> sí/no) */
+    fun whoLearns(moveId: String): List<Pair<String, Boolean>> = safe {
+        rawSlots().orEmpty().filterNotNull().map { p ->
+            val learn = learnset(p)
+            val ids = HashSet<String>()
+            for (src in listOf("tmMoves", "tutorMoves", "eggMoves")) {
+                Reflect.asList(Reflect.get(learn, src))?.forEach { t -> Reflect.string(t, "name")?.let(ids::add) }
+            }
+            (Reflect.get(learn, "levelUpMoves") as? Map<*, *>)?.values?.forEach { l ->
+                Reflect.asList(l)?.forEach { t -> Reflect.string(t, "name")?.let(ids::add) }
+            }
+            speciesName(p) to (moveId in ids)
+        }
+    } ?: emptyList()
+
+    private fun learnset(p: Any): Any? =
+        Reflect.get(Reflect.get(p, "form"), "moves") ?: Reflect.get(Reflect.get(p, "species"), "moves")
+
+    /** Datos para el asesor del miembro [slot] del equipo. */
+    fun advisorData(slot: Int): AdvisorData? = safe {
+        val p = rawSlots()?.getOrNull(slot) ?: return@safe null
+        val form = Reflect.get(p, "form")
+        val species = Reflect.get(p, "species")
+        val base = stats(Reflect.get(form, "baseStats") ?: Reflect.get(species, "baseStats"))
+        val learn = learnset(p)
+        val out = LinkedHashMap<String, LearnableMove>()
+        (Reflect.get(learn, "levelUpMoves") as? Map<*, *>)?.forEach { (lvl, list) ->
+            val level = (lvl as? Number)?.toInt()
+            Reflect.asList(list)?.forEach { t ->
+                moveInfo(t)?.let { info ->
+                    val prev = out[info.id]
+                    if (prev == null || (prev.level ?: 999) > (level ?: 999)) out[info.id] = LearnableMove(info, "level", level)
+                }
+            }
+        }
+        for ((src, key) in listOf("tmMoves" to "tm", "tutorMoves" to "tutor", "eggMoves" to "egg")) {
+            Reflect.asList(Reflect.get(learn, src))?.forEach { t ->
+                moveInfo(t)?.let { info -> if (info.id !in out) out[info.id] = LearnableMove(info, key, null) }
+            }
+        }
+        val evolutions = Reflect.asList(Reflect.get(form, "evolutions")) ?: Reflect.asList(Reflect.get(species, "evolutions"))
+        AdvisorData(base, out.values.toList(), evolutions?.isNotEmpty() == true)
+    }
+
+    /** Diagnóstico para la sonda: qué datos de aprendizaje llegan al cliente. */
+    fun learnsetDiagnostic(): String = safe {
+        val p = rawSlots()?.firstOrNull { it != null } ?: return@safe "sin equipo"
+        val learn = learnset(p) ?: return@safe "learnset NO encontrado. form expone: ${Reflect.describe(Reflect.get(p, "form"))}"
+        val lv = (Reflect.get(learn, "levelUpMoves") as? Map<*, *>)?.size ?: -1
+        val tm = Reflect.asList(Reflect.get(learn, "tmMoves"))?.size ?: -1
+        val data = advisorData(0)
+        "niveles=$lv, MT=$tm, aprendibles=${data?.learnable?.size ?: -1}, base=${data?.baseStats}"
+    } ?: "error"
+
     // ------------------------------------------------------------------ Combate
 
     fun battleActive(): Boolean? = safe {
@@ -276,6 +377,8 @@ object CobblemonBridge {
             experience = Reflect.int(p, "experience"),
             labels = labels(species),
             dexNumber = Reflect.int(species, "nationalPokedexNumber"),
+            heldItem = (Reflect.get(p, "heldItem") as? ItemStack)?.takeIf { !it.isEmpty },
+            friendship = Reflect.int(p, "friendship"),
         )
     }
 
@@ -296,13 +399,14 @@ object CobblemonBridge {
             MoveView(
                 name = Reflect.string(m, "displayName") ?: Reflect.string(template, "displayName", "name") ?: "?",
                 type = typeName(Reflect.get(m, "type") ?: Reflect.get(template, "elementalType")),
+                id = Reflect.string(template, "name") ?: Reflect.string(m, "name"),
             )
         }
     }
 
-    /** IVs/EVs de Cobblemon son iterables de Map.Entry<Stat, Int>. */
+    /** IVs/EVs son iterables de Map.Entry<Stat, Int>; las estadísticas base son un Map<Stat, Int>. */
     private fun stats(obj: Any?): Map<String, Int> {
-        val it = obj as? Iterable<*> ?: return emptyMap()
+        val it: Iterable<*> = (obj as? Map<*, *>)?.entries ?: (obj as? Iterable<*>) ?: return emptyMap()
         val out = LinkedHashMap<String, Int>()
         for (e in it) {
             val entry = e as? Map.Entry<*, *> ?: continue

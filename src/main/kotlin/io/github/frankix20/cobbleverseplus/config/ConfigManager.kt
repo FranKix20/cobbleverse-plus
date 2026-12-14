@@ -29,6 +29,13 @@ class CvpConfig {
     var battleSummary: Boolean = true
     var tooltips: Boolean = true
     var particleBudget: Int = 2 // 0 = bajo, 1 = medio, 2 = alto
+    var inventoryPanel: Boolean = true
+    var inventoryTabs: Boolean = true
+    var itemCards: Boolean = true
+    var ballAdvice: Boolean = true
+    var medalCelebration: Boolean = true
+    var hubBackground: Boolean = true
+    var uiSounds: Boolean = true
 
     // Sonido
     var alertSounds: Boolean = true
@@ -92,40 +99,3 @@ object ConfigManager {
     }
 }
 
-/** Estadísticas acumuladas del jugador (todas las partidas). */
-class CvpStats {
-    var captures: Int = 0
-    var shiniesSeen: Int = 0
-    var legendariesSeen: Int = 0
-    var battles: Int = 0
-    var levelUps: Int = 0
-    var evolutions: Int = 0
-}
-
-object StatsStore {
-    private val gson = GsonBuilder().setPrettyPrinting().create()
-    private val path: Path
-        get() = FabricLoader.getInstance().configDir.resolve("cobbleverseplus-stats.json")
-
-    var stats: CvpStats = CvpStats()
-        private set
-
-    fun load() {
-        stats = try {
-            if (Files.exists(path)) Files.newBufferedReader(path).use { gson.fromJson(it, CvpStats::class.java) } ?: CvpStats()
-            else CvpStats()
-        } catch (_: Throwable) {
-            CvpStats()
-        }
-    }
-
-    fun update(block: CvpStats.() -> Unit) {
-        stats.block()
-        try {
-            Files.createDirectories(path.parent)
-            Files.newBufferedWriter(path).use { gson.toJson(stats, it) }
-        } catch (t: Throwable) {
-            CobbleversePlusClient.LOGGER.warn("No se pudieron guardar las estadísticas", t)
-        }
-    }
-}

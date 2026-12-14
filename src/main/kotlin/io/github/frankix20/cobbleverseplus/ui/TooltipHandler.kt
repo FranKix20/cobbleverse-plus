@@ -19,6 +19,10 @@ object TooltipHandler {
     fun register() {
         ItemTooltipCallback.EVENT.register { stack, _, _, lines ->
             if (!ConfigManager.config.tooltips || stack.isEmpty) return@register
+            // En inventarios, la ficha visual ya muestra esto
+            if (ConfigManager.config.itemCards &&
+                net.minecraft.client.Minecraft.getInstance().screen is net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<*>
+            ) return@register
             if (PartyTracker.revision != hintsRevision) {
                 hints = CobblemonBridge.evolutionHints()
                 hintsRevision = PartyTracker.revision

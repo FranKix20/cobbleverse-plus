@@ -1,7 +1,11 @@
 package io.github.frankix20.cobbleverseplus.ui
 
 import com.mojang.blaze3d.platform.InputConstants
+import io.github.frankix20.cobbleverseplus.advisor.AdvisorScreen
+import io.github.frankix20.cobbleverseplus.config.StatsStore
 import io.github.frankix20.cobbleverseplus.input.Keybinds
+import io.github.frankix20.cobbleverseplus.tracker.PartyTracker
+import io.github.frankix20.cobbleverseplus.tracker.WorldScanner
 import io.github.frankix20.cobbleverseplus.ui.theme.Themes
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
@@ -60,13 +64,34 @@ class RadialScreen : Screen(Component.translatable("cobbleverseplus.radial.title
             val prev = balls[id.toString()]
             balls[id.toString()] = (prev?.first ?: stack) to ((prev?.second ?: 0) + stack.count)
         }
-        for ((id, pair) in balls.entries.take(10)) {
+        for ((id, pair) in balls.entries.take(8)) {
             entries += Entry(pair.first.hoverName, pair.first.copyWithCount(1), pair.second, true) { equipBall(id) }
         }
 
         // Accesos rápidos (solo los que existen en el pack)
         entries += Entry(Component.translatable("cobbleverseplus.hub.title"), ItemStack(Items.NETHER_STAR), 0, false) {
             mc.setScreen(HubScreen(null))
+        }
+        if (PartyTracker.current?.any { it != null } == true) {
+            entries += Entry(Component.translatable("cobbleverseplus.advisor.title"), ItemStack(Items.ENCHANTED_BOOK), 0, false) {
+                mc.setScreen(AdvisorScreen(null, 0))
+            }
+        }
+        // Objetivo de caza: el Pokémon que estás mirando al abrir el menú
+        val target = StatsStore.stats.huntTarget
+        val looking = WorldScanner.lookTarget
+        if (looking != null && !looking.speciesId.equals(target, ignoreCase = true)) {
+            entries += Entry(Component.translatable("cobbleverseplus.radial.hunt", looking.species), ItemStack(Items.SPYGLASS), 0, false) {
+                StatsStore.update { huntTarget = looking.speciesId.lowercase() }
+                CvpToasts.show(
+                    Component.translatable("cobbleverseplus.hunt.set"), Component.literal(looking.species),
+                    Themes.current().accent2, icon = ItemStack(Items.SPYGLASS),
+                )
+            }
+        } else if (target != null) {
+            entries += Entry(Component.translatable("cobbleverseplus.hunt.stop"), ItemStack(Items.BARRIER), 0, false) {
+                StatsStore.update { huntTarget = null }
+            }
         }
         shortcut("key.lumymon.access_pc", "cobbleverseplus.radial.pc", Items.ENDER_CHEST)
         shortcut("key.cobblemon.summary", "cobbleverseplus.radial.summary", Items.BOOK)

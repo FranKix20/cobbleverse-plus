@@ -2,7 +2,11 @@ package io.github.frankix20.cobbleverseplus
 
 import io.github.frankix20.cobbleverseplus.compat.DataProbe
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
+import io.github.frankix20.cobbleverseplus.config.BadgeStore
+import io.github.frankix20.cobbleverseplus.config.Journal
 import io.github.frankix20.cobbleverseplus.config.StatsStore
+import io.github.frankix20.cobbleverseplus.inventory.InventoryOverlay
+import io.github.frankix20.cobbleverseplus.tracker.ProgressTracker
 import io.github.frankix20.cobbleverseplus.hud.HudOverlay
 import io.github.frankix20.cobbleverseplus.input.Keybinds
 import io.github.frankix20.cobbleverseplus.tracker.BattleTracker
@@ -31,6 +35,8 @@ object CobbleversePlusClient : ClientModInitializer {
     override fun onInitializeClient() {
         ConfigManager.load()
         StatsStore.load()
+        Journal.load()
+        BadgeStore.load()
         Keybinds.register()
         DataProbe.register()
         PartyTracker.register()
@@ -38,6 +44,8 @@ object CobbleversePlusClient : ClientModInitializer {
         WorldScanner.register()
         HudOverlay.register()
         TooltipHandler.register()
+        ProgressTracker.register()
+        InventoryOverlay.register()
 
         ClientPlayConnectionEvents.JOIN.register { _, _, _ ->
             if (ConfigManager.config.lastSeenVersion != version) {

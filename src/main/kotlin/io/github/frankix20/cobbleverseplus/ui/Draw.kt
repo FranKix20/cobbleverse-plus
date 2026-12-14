@@ -75,6 +75,34 @@ object Draw {
         roundedBorder(g, x, y, w, h, theme.radius, bw, Colors.withAlpha(accent, alphaMul))
     }
 
+    /** Destello diagonal que recorre un rectángulo cada [periodMs] (cartas shiny, medallas). */
+    fun glint(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, periodMs: Long = 2600L, color: Int = 0x70FFFFFF) {
+        val phase = (Anim.now() % periodMs).toFloat() / periodMs
+        if (phase > 0.45f) return
+        val travel = w + h + 12
+        val head = x - h - 6 + (travel * (phase / 0.45f)).toInt()
+        g.enableScissor(x, y, x + w, y + h)
+        for (row in 0 until h) {
+            val sx = head + (h - row)
+            g.fill(sx, y + row, sx + 5, y + row + 1, color)
+            g.fill(sx + 7, y + row, sx + 8, y + row + 1, Colors.withAlpha(color, 0.6f))
+        }
+        g.disableScissor()
+    }
+
+    /** Resplandor en los bordes de la pantalla (avisos legendarios). */
+    fun edgeGlow(g: GuiGraphics, w: Int, h: Int, color: Int, intensity: Float) {
+        if (intensity <= 0.01f) return
+        val layers = 8
+        for (i in 0 until layers) {
+            val a = Colors.withAlpha(color, intensity * (1f - i / layers.toFloat()) * 0.35f)
+            g.fill(0, i * 2, w, i * 2 + 2, a)
+            g.fill(0, h - i * 2 - 2, w, h - i * 2, a)
+            g.fill(i * 2, 0, i * 2 + 2, h, a)
+            g.fill(w - i * 2 - 2, 0, w - i * 2, h, a)
+        }
+    }
+
     /** Barra con "fantasma": la parte clara se vacía con retraso detrás de la real. */
     fun bar(g: GuiGraphics, x: Int, y: Int, w: Int, h: Int, fraction: Float, ghost: Float, color: Int) {
         g.fill(x, y, x + w, y + h, 0xC0000000.toInt())
