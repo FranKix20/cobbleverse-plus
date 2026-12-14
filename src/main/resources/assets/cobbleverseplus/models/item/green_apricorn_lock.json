@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "cobbleverseplus:item/green_apricorn_lock"
+  }
+}

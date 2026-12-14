@@ -44,6 +44,7 @@ object CobbleversePlusClient : ClientModInitializer {
         WorldScanner.register()
         HudOverlay.register()
         TooltipHandler.register()
+        io.github.frankix20.cobbleverseplus.lock.client.LockClient.register()
         ProgressTracker.register()
         InventoryOverlay.register()
         io.github.frankix20.cobbleverseplus.hud.BattleAssistant.register()

@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " N ",
+    "N N",
+    "IAI"
+  ],
+  "key": {
+    "N": {
+      "item": "minecraft:iron_nugget"
+    },
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "A": {
+      "item": "cobblemon:red_apricorn"
+    }
+  },
+  "result": {
+    "id": "cobbleverseplus:red_apricorn_lock",
+    "count": 1
+  }
+}

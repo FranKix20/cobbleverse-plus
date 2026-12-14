@@ -3,6 +3,12 @@
   "minVersion": "0.8",
   "package": "io.github.frankix20.cobbleverseplus.mixin",
   "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChestBlockEntityMixin",
+    "ChestBlockMixin",
+    "ExplosionDamageCalculatorMixin",
+    "LevelMixin"
+  ],
   "client": [
     "ContainerScreenAccessor"
   ],

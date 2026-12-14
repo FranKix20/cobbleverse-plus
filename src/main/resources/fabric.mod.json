@@ -3,7 +3,7 @@
   "id": "cobbleverseplus",
   "version": "${version}",
   "name": "Cobbleverse Plus",
-  "description": "Centro Pokémon de bolsillo para COBBLEVERSE: HUD, avisos, asesor de equipo, medallas, inventario mejorado y efectos. Solo cliente.",
+  "description": "Centro Pokémon de bolsillo para COBBLEVERSE: HUD, avisos, asesor, medallas, inventario mejorado, efectos y candados con código para cofres. Instalar en cliente y servidor.",
   "authors": [
     "FranKix20"
   ],
@@ -11,7 +11,7 @@
     "sources": "https://github.com/FranKix20/cobbleverse-plus"
   },
   "license": "MIT",
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
     "client": [
       {
@@ -23,6 +23,12 @@
       {
         "adapter": "kotlin",
         "value": "io.github.frankix20.cobbleverseplus.compat.ModMenuIntegration"
+      }
+    ],
+    "main": [
+      {
+        "adapter": "kotlin",
+        "value": "io.github.frankix20.cobbleverseplus.CobbleversePlusCommon"
       }
     ]
   },

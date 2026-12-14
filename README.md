@@ -30,3 +30,14 @@ Poké Balls a la mano, Centro, Asesor, Cazar al Pokémon apuntado, PC, resumen, 
 ## Comandos
 - `/cvp hub` — abre el Centro
 - `/cvp probe` — genera `cobbleverseplus-probe.txt` (diagnóstico)
+
+## Candados de bonguri (1.4.0)
+
+> Desde 1.4.0 el mod debe estar instalado **en el servidor y en todos los clientes**.
+
+- **Receta:** pepita de hierro arriba, dos pepitas a los lados, y abajo `lingote · bonguri · lingote`. El color del candado es el del bonguri (7 colores).
+- **Poner:** clic derecho en un cofre (simple, doble o trampa) con el candado en la mano principal → crea un código de 4 a 8 dígitos y confírmalo.
+- **Abrir:** clic derecho → teclado Poké Ball. Al acertar, durante 5 minutos el cofre se abre sin volver a pedirlo. 5 fallos = 30 s de espera.
+- **Quitar:** llave (`pepita · pepita · lingote de oro` en diagonal), agáchate + clic derecho. Solo el dueño (u operadores).
+- **Protegido contra:** abrirlo sin código, romperlo (otros jugadores, explosiones, mobs), tolvas/embudos y tuberías de mods, y unirle otro cofre ajeno.
+- Si olvidas el código: quita el candado con tu llave y pon uno nuevo.
