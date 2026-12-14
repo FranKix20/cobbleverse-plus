@@ -3,15 +3,13 @@ package io.github.frankix20.cobbleverseplus.input
 import com.mojang.blaze3d.platform.InputConstants
 import io.github.frankix20.cobbleverseplus.CobbleversePlusClient
 import io.github.frankix20.cobbleverseplus.config.ConfigManager
-import io.github.frankix20.cobbleverseplus.ui.CvpToasts
 import io.github.frankix20.cobbleverseplus.ui.HubScreen
-import io.github.frankix20.cobbleverseplus.ui.theme.Themes
+import io.github.frankix20.cobbleverseplus.ui.RadialScreen
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
-import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 
 object Keybinds {
@@ -48,13 +46,7 @@ object Keybinds {
                 if (mc.screen == null && mc.player != null) mc.setScreen(HubScreen(null))
             }
             while (radial.consumeClick()) {
-                // Etapa 1: menú radial de Poké Balls. Por ahora solo confirma que la tecla funciona.
-                CvpToasts.show(
-                    Component.translatable("cobbleverseplus.radial.title"),
-                    Component.translatable("cobbleverseplus.radial.soon"),
-                    Themes.current().accent2,
-                    durationMs = 2500L,
-                )
+                if (mc.screen == null && mc.player != null) mc.setScreen(RadialScreen())
             }
         }
     }

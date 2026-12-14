@@ -1,11 +1,17 @@
 package io.github.frankix20.cobbleverseplus.compat
 
 import io.github.frankix20.cobbleverseplus.CobbleversePlusClient
+import io.github.frankix20.cobbleverseplus.data.Regions
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
+import net.minecraft.world.entity.Entity
 
-/** Vista inmutable de un Pokémon, con los tipos propios del mod. El resto del mod no ve clases de Cobblemon. */
+data class MoveView(val name: String, val type: String?)
+
+/** Vista inmutable de un Pokémon. El resto del mod nunca ve clases de Cobblemon. */
 data class MonView(
+    val uuid: String?,
+    val speciesId: String,
     val species: String,
     val level: Int,
     val shiny: Boolean,
@@ -17,33 +23,59 @@ data class MonView(
     val ability: String?,
     val ivs: Map<String, Int>,
     val evs: Map<String, Int>,
-)
+    val moves: List<MoveView>,
+    val experience: Int?,
+    val labels: Set<String>,
+    val dexNumber: Int?,
+) {
+    val types: List<String> get() = listOfNotNull(primaryType, secondaryType)
+    val hpFraction: Float get() = if (maxHp > 0) hp.toFloat() / maxHp else 0f
+}
 
 data class WorldMonView(
+    val entity: Entity,
+    val speciesId: String,
     val species: String,
     val level: Int,
     val shiny: Boolean,
     val wild: Boolean?,
     val aspects: List<String>,
-)
+    val primaryType: String?,
+    val secondaryType: String?,
+    val labels: Set<String>,
+    val speciesKey: String?,
+) {
+    val types: List<String> get() = listOfNotNull(primaryType, secondaryType)
+    val gender: String? get() = when {
+        "male" in aspects -> "male"
+        "female" in aspects -> "female"
+        else -> null
+    }
+}
+
+data class RegionProgress(val key: String, val seen: Int, val caught: Int, val total: Int)
+data class DexSummary(val seen: Int, val caught: Int, val regions: List<RegionProgress>)
 
 /**
- * ÚNICO punto de contacto con Cobblemon. En la etapa 0 todo es por reflexión tolerante:
- * si Cobblemon cambia un nombre, esto devuelve null y la sonda lo reporta, sin crash.
+ * ÚNICO punto de contacto con Cobblemon. Todo por reflexión tolerante:
+ * si Cobblemon cambia un nombre, se devuelve null y la sonda lo reporta, sin crash.
  */
 object CobblemonBridge {
     private const val CLIENT = "com.cobblemon.mod.common.client.CobblemonClient"
+    private const val SPECIES = "com.cobblemon.mod.common.api.pokemon.PokemonSpecies"
     private var warned = false
 
     val loaded: Boolean by lazy { FabricLoader.getInstance().isModLoaded("cobblemon") }
 
     private fun client(): Any? = if (loaded) Reflect.kotlinObject(CLIENT) else null
 
+    // ------------------------------------------------------------------ Equipo
+
     /** Pasos del último intento de leer el equipo, para el informe de la sonda. */
     var lastPartyTrace: List<String> = emptyList()
         private set
 
-    /** Equipo del jugador (6 ranuras, null = vacía) o null si no se pudo leer. */
+    /** Equipo del jugador (ranuras, null = vacía) o null si no se pudo leer. */
     fun party(): List<MonView?>? {
         val trace = ArrayList<String>()
         lastPartyTrace = trace
@@ -67,72 +99,185 @@ object CobblemonBridge {
             }
             trace += "myParty: ${party.javaClass.name}"
 
-            val slots: List<*>? = (Reflect.get(party, "slots", "pokemon", "team") as? List<*>)
-                ?: (party as? Iterable<*>)?.toList()
+            val slots: List<*>? = Reflect.asList(Reflect.get(party, "slots", "pokemon", "team"))
+                ?: Reflect.asList(party)
             if (slots == null) {
                 trace += "slots: NO. ${party.javaClass.simpleName} expone: ${Reflect.describe(party)}"
                 return null
             }
             val sample = slots.firstOrNull { it != null }
             trace += "slots: ${slots.size} (ejemplo: ${sample?.javaClass?.name ?: "todas vacías"})"
-            if (sample != null && view(sample).species == "?") {
+            val views = slots.map { it?.let(::view) }
+            if (sample != null && views.firstOrNull { it != null }?.species == "?") {
                 trace += "Pokemon expone: ${Reflect.describe(sample)}"
             }
-            slots.map { it?.let(::view) }
+            views
         } catch (t: Throwable) {
             trace += "excepción: $t"
-            if (!warned) {
-                warned = true
-                CobbleversePlusClient.LOGGER.warn("[compat] Error leyendo el equipo", t)
-            }
+            warnOnce("Error leyendo el equipo", t)
             null
         }
     }
 
-    fun battleActive(): Boolean? = guard {
-        val c = client() ?: return@guard null
+    private fun rawSlots(): List<*>? {
+        val storage = Reflect.get(client(), "storage", "clientStorage", "storageManager") ?: return null
+        val party = Reflect.get(storage, "myParty", "party", "clientParty") ?: return null
+        return Reflect.asList(Reflect.get(party, "slots", "pokemon", "team")) ?: Reflect.asList(party)
+    }
+
+    private val ITEM_ID = Regex("[a-z0-9_.-]+:[a-z0-9_./-]+")
+
+    /**
+     * Evoluciones por objeto del equipo actual: id del objeto -> lista de (especie actual, resultado).
+     * Lee las evoluciones de tipo "ItemInteraction" y extrae el id del objeto requerido.
+     */
+    fun evolutionHints(): Map<String, List<Pair<String, String>>> = safe {
+        val out = HashMap<String, MutableList<Pair<String, String>>>()
+        for (p in rawSlots().orEmpty()) {
+            if (p == null) continue
+            val species = Reflect.get(p, "species")
+            val evolutions = Reflect.asList(Reflect.get(Reflect.get(p, "form"), "evolutions"))
+                ?: Reflect.asList(Reflect.get(species, "evolutions"))
+                ?: continue
+            val from = speciesName(p)
+            for (evo in evolutions) {
+                if (evo == null || !evo.javaClass.simpleName.contains("ItemInteraction")) continue
+                val required = Reflect.get(evo, "requiredContext")?.toString() ?: continue
+                val result = Reflect.get(evo, "result")
+                val to = Reflect.string(result, "species")?.replaceFirstChar { it.uppercaseChar() } ?: "?"
+                for (match in ITEM_ID.findAll(required)) {
+                    out.getOrPut(match.value) { ArrayList() } += from to to
+                }
+            }
+        }
+        out
+    } ?: emptyMap()
+
+    // ------------------------------------------------------------------ Combate
+
+    fun battleActive(): Boolean? = safe {
+        val c = client() ?: return@safe null
         if (!Reflect.has(c, "battle")) null else Reflect.get(c, "battle") != null
     }
 
-    fun pokedexDescription(): String = guard {
-        val c = client() ?: return@guard "Cobblemon no disponible"
-        val dex = Reflect.get(c, "clientPokedexData", "pokedex", "clientPokedex")
-            ?: return@guard "No encontrada en CobblemonClient (revisar nombre)"
+    // ------------------------------------------------------------------ Pokédex
+
+    private fun pokedex(): Any? = Reflect.get(client(), "clientPokedexData", "pokedex", "clientPokedex")
+
+    fun pokedexDescription(): String = safe {
+        if (client() == null) return@safe "Cobblemon no disponible"
+        val dex = pokedex() ?: return@safe "No encontrada en CobblemonClient (revisar nombre)"
         val records = Reflect.get(dex, "speciesRecords") as? Map<*, *>
         "Encontrada: ${dex.javaClass.simpleName}" + (records?.let { ", especies registradas: ${it.size}" } ?: "")
     } ?: "Error al leer"
 
-    fun nearby(mc: Minecraft): List<WorldMonView> = guard {
-        val level = mc.level ?: return@guard emptyList()
+    /** Estado de una especie en la Pokédex: "CAUGHT", "ENCOUNTERED", "NONE" o null si no se sabe. */
+    fun dexStatus(speciesKey: String?): String? = safe {
+        if (speciesKey == null) return@safe null
+        val records = Reflect.get(pokedex(), "speciesRecords") as? Map<*, *> ?: return@safe null
+        val record = records.entries.firstOrNull { it.key.toString() == speciesKey }?.value ?: return@safe "NONE"
+        knowledge(record)
+    }
+
+    private fun knowledge(record: Any?): String =
+        (Reflect.call(record, "getKnowledge") ?: Reflect.get(record, "knowledge"))?.toString()?.uppercase() ?: "NONE"
+
+    private var dexCache: DexSummary? = null
+    private var dexCacheAt = 0L
+
+    /** Resumen por región; se recalcula como mucho cada 3 s. */
+    fun dexSummary(): DexSummary? {
+        val now = System.currentTimeMillis()
+        if (dexCache != null && now - dexCacheAt < 3000L) return dexCache
+        dexCacheAt = now
+        dexCache = safe {
+            val records = Reflect.get(pokedex(), "speciesRecords") as? Map<*, *> ?: return@safe null
+            val speciesApi = Reflect.kotlinObject(SPECIES)
+            val seen = IntArray(Regions.ALL.size)
+            val caught = IntArray(Regions.ALL.size)
+            var totalSeen = 0
+            var totalCaught = 0
+            for ((key, record) in records) {
+                val k = knowledge(record)
+                val isCaught = k.contains("CAUGHT")
+                val isSeen = isCaught || k.contains("ENCOUNTERED")
+                if (!isSeen) continue
+                totalSeen++
+                if (isCaught) totalCaught++
+                val species = Reflect.call(speciesApi, "getByIdentifier", key)
+                val dex = Reflect.int(species, "nationalPokedexNumber") ?: continue
+                val idx = Regions.ALL.indexOfFirst { dex in it.first..it.last }
+                if (idx >= 0) {
+                    seen[idx]++
+                    if (isCaught) caught[idx]++
+                }
+            }
+            DexSummary(
+                totalSeen, totalCaught,
+                Regions.ALL.mapIndexed { i, r -> RegionProgress(r.key, seen[i], caught[i], r.size) }
+            )
+        }
+        return dexCache
+    }
+
+    // ------------------------------------------------------------------ Mundo
+
+    fun nearby(mc: Minecraft, maxDistance: Double = 64.0): List<WorldMonView> = safe {
+        val level = mc.level ?: return@safe emptyList()
+        val player = mc.player ?: return@safe emptyList()
+        val maxSq = maxDistance * maxDistance
         val out = ArrayList<WorldMonView>()
         for (e in level.entitiesForRendering()) {
             // PokemonEntity es clase de Cobblemon: su nombre no se ofusca.
             if (!e.javaClass.name.endsWith("PokemonEntity")) continue
-            val p = Reflect.get(e, "pokemon") ?: continue
-            out += WorldMonView(
-                species = speciesName(p),
-                level = Reflect.int(p, "level") ?: -1,
-                shiny = Reflect.bool(p, "shiny") ?: false,
-                wild = Reflect.bool(p, "isWild", "wild"),
-                aspects = (Reflect.get(p, "aspects") as? Collection<*>)?.map { it.toString() } ?: emptyList(),
-            )
+            if (e.distanceToSqr(player) > maxSq) continue
+            worldView(e)?.let { out += it }
         }
         out
     } ?: emptyList()
 
-    private fun view(p: Any): MonView = MonView(
-        species = speciesName(p),
-        level = Reflect.int(p, "level") ?: 0,
-        shiny = Reflect.bool(p, "shiny") ?: false,
-        hp = Reflect.int(p, "currentHealth") ?: 0,
-        maxHp = Reflect.int(p, "maxHealth", "hp") ?: 1,
-        primaryType = typeName(Reflect.get(p, "primaryType") ?: Reflect.get(Reflect.get(p, "species"), "primaryType")),
-        secondaryType = typeName(Reflect.get(p, "secondaryType") ?: Reflect.get(Reflect.get(p, "species"), "secondaryType")),
-        nature = Reflect.string(Reflect.get(p, "nature"), "name")?.substringAfter(':'),
-        ability = Reflect.string(Reflect.get(p, "ability"), "name"),
-        ivs = stats(Reflect.get(p, "ivs")),
-        evs = stats(Reflect.get(p, "evs")),
-    )
+    fun worldView(e: Entity): WorldMonView? = safe {
+        val p = Reflect.get(e, "pokemon") ?: return@safe null
+        val species = Reflect.get(p, "species")
+        WorldMonView(
+            entity = e,
+            speciesId = Reflect.string(species, "name") ?: "?",
+            species = speciesName(p),
+            level = Reflect.int(p, "level") ?: -1,
+            shiny = Reflect.bool(p, "shiny") ?: false,
+            wild = Reflect.bool(p, "isWild", "wild"),
+            aspects = (Reflect.get(p, "aspects") as? Collection<*>)?.map { it.toString() } ?: emptyList(),
+            primaryType = typeName(Reflect.get(p, "primaryType") ?: Reflect.get(species, "primaryType")),
+            secondaryType = typeName(Reflect.get(p, "secondaryType") ?: Reflect.get(species, "secondaryType")),
+            labels = labels(species),
+            speciesKey = Reflect.get(species, "resourceIdentifier")?.toString(),
+        )
+    }
+
+    // ------------------------------------------------------------------ Conversión
+
+    private fun view(p: Any): MonView {
+        val species = Reflect.get(p, "species")
+        return MonView(
+            uuid = Reflect.get(p, "uuid")?.toString(),
+            speciesId = Reflect.string(species, "name") ?: "?",
+            species = speciesName(p),
+            level = Reflect.int(p, "level") ?: 0,
+            shiny = Reflect.bool(p, "shiny") ?: false,
+            hp = Reflect.int(p, "currentHealth") ?: 0,
+            maxHp = Reflect.int(p, "maxHealth", "hp") ?: 1,
+            primaryType = typeName(Reflect.get(p, "primaryType") ?: Reflect.get(species, "primaryType")),
+            secondaryType = typeName(Reflect.get(p, "secondaryType") ?: Reflect.get(species, "secondaryType")),
+            nature = Reflect.string(Reflect.get(p, "nature"), "name")?.substringAfter(':'),
+            ability = Reflect.string(Reflect.get(p, "ability"), "displayName", "name"),
+            ivs = stats(Reflect.get(p, "ivs")),
+            evs = stats(Reflect.get(p, "evs")),
+            moves = moves(Reflect.get(p, "moveSet")),
+            experience = Reflect.int(p, "experience"),
+            labels = labels(species),
+            dexNumber = Reflect.int(species, "nationalPokedexNumber"),
+        )
+    }
 
     private fun speciesName(p: Any): String {
         val species = Reflect.get(p, "species")
@@ -141,6 +286,20 @@ object CobblemonBridge {
 
     private fun typeName(t: Any?): String? = Reflect.string(t, "name", "showdownId")?.lowercase()
 
+    private fun labels(species: Any?): Set<String> =
+        (Reflect.get(species, "labels") as? Collection<*>)?.map { it.toString() }?.toSet() ?: emptySet()
+
+    private fun moves(moveSet: Any?): List<MoveView> {
+        val list = Reflect.asList(Reflect.get(moveSet, "moves")) ?: Reflect.asList(moveSet) ?: return emptyList()
+        return list.filterNotNull().map { m ->
+            val template = Reflect.get(m, "template")
+            MoveView(
+                name = Reflect.string(m, "displayName") ?: Reflect.string(template, "displayName", "name") ?: "?",
+                type = typeName(Reflect.get(m, "type") ?: Reflect.get(template, "elementalType")),
+            )
+        }
+    }
+
     /** IVs/EVs de Cobblemon son iterables de Map.Entry<Stat, Int>. */
     private fun stats(obj: Any?): Map<String, Int> {
         val it = obj as? Iterable<*> ?: return emptyMap()
@@ -148,18 +307,22 @@ object CobblemonBridge {
         for (e in it) {
             val entry = e as? Map.Entry<*, *> ?: continue
             val id = Reflect.string(entry.key, "showdownId", "identifier") ?: entry.key.toString()
-            out[id] = (entry.value as? Number)?.toInt() ?: 0
+            out[id.substringAfter(':').lowercase()] = (entry.value as? Number)?.toInt() ?: 0
         }
         return out
     }
 
-    private inline fun <T> guard(block: () -> T?): T? = try {
+    private inline fun <T> safe(block: () -> T?): T? = try {
         block()
     } catch (t: Throwable) {
+        warnOnce("Error leyendo datos de Cobblemon", t)
+        null
+    }
+
+    private fun warnOnce(msg: String, t: Throwable) {
         if (!warned) {
             warned = true
-            CobbleversePlusClient.LOGGER.warn("[compat] Error leyendo datos de Cobblemon (se informa una sola vez)", t)
+            CobbleversePlusClient.LOGGER.warn("[compat] {} (se informa una sola vez)", msg, t)
         }
-        null
     }
 }
