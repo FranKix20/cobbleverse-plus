@@ -143,7 +143,7 @@ object LockClient {
         }
         x += facing.stepX * 0.47
         z += facing.stepZ * 0.47
-        return Anchor(x, pos.y + 0.36, z, 180f - facing.toYRot(), lock.color, lock.id, pos.relative(facing))
+        return Anchor(x, pos.y + 0.36, z, 180f - facing.toYRot(), lock.color, lock.id.toString(), pos.relative(facing))
     }
 
     // ---------------------------------------------------------------- Dibujo
