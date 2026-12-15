@@ -65,7 +65,24 @@ object PartyTracker {
         signature = ""
     }
 
-    fun lead(): MonView? = current?.firstOrNull { it != null && it.hp > 0 }
+    /**
+     * Pokémon "activo": el seleccionado en la barra de Cobblemon (el que sale con R).
+     * Si no se puede leer la selección o esa casilla está vacía, se usa el primero con vida.
+     * Se lee en cada llamada (es barato) para reaccionar al instante al cambiar de selección.
+     */
+    fun lead(): MonView? {
+        val party = current ?: return null
+        val slot = CobblemonBridge.selectedSlot()
+        if (slot != null) party.getOrNull(slot)?.let { return it }
+        return party.firstOrNull { it != null && it.hp > 0 }
+    }
+
+    /** Casilla del Pokémon activo (para resaltar en paneles), o -1. */
+    fun leadIndex(): Int {
+        val party = current ?: return -1
+        val l = lead() ?: return -1
+        return party.indexOf(l)
+    }
 
     private fun poll(mc: Minecraft) {
         val party = CobblemonBridge.party() ?: return

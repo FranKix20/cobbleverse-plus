@@ -85,8 +85,9 @@ class HubScreen(
     private var detailSince = 0L
 
     private var scroll = 0
-    private var compareA = 0
-    private var compareB = 1
+    // El comparador parte con el Pokémon seleccionado en la barra de Cobblemon
+    private var compareA = PartyTracker.leadIndex().coerceAtLeast(0)
+    private var compareB = if (compareA == 0) 1 else 0
     private var wishInput = ""
     private var gymType = "fire"
     private var wishBox: EditBox? = null

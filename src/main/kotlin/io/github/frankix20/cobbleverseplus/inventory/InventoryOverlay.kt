@@ -88,10 +88,10 @@ object InventoryOverlay {
         val chips = ArrayList<Pair<ThemedButton, Int>>()
         if (cfg.inventoryTabs) {
             val defs = listOf(
-                Triple<String, String, () -> Unit>("team", "cobblemon:poke_ball", { openScreen(HubScreen(screen, HubTab.TEAM)) }),
+                Triple<String, String, () -> Unit>("team", "cobblemon:poke_ball", { openScreen(HubScreen(screen, HubTab.TEAM, PartyTracker.leadIndex().coerceAtLeast(0))) }),
                 Triple<String, String, () -> Unit>("medals", "minecraft:gold_ingot", { openScreen(HubScreen(screen, HubTab.MEDALS)) }),
                 Triple<String, String, () -> Unit>("trainer", "minecraft:name_tag", { openScreen(HubScreen(screen, HubTab.TRAINER)) }),
-                Triple<String, String, () -> Unit>("advisor", "minecraft:enchanted_book", { openScreen(AdvisorScreen(screen, 0)) }),
+                Triple<String, String, () -> Unit>("advisor", "minecraft:enchanted_book", { openScreen(AdvisorScreen(screen, PartyTracker.leadIndex().coerceAtLeast(0))) }),
             )
             defs.forEachIndexed { i, (key, icon, action) ->
                 val b = ThemedButton(0, 0, 18, 18, labelProvider = { Component.empty() }, icon = Icons.stack(icon), onClick = action)

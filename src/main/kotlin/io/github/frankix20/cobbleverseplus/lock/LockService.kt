@@ -39,9 +39,9 @@ import java.util.UUID
  * - Fuerza bruta: 5 intentos fallidos → 30 s de espera (por jugador y candado) + mínimo 250 ms entre intentos.
  * - Cofres dobles: el candado se guarda en ambas mitades; si solo una lo tiene, igual protege a las dos.
  * - Pegar un cofre ajeno al lado para formar uno doble: bloqueado (mixin en ChestBlock).
- * - Romper: solo el dueño o un operador. Explosiones y Wither no lo destruyen (mixins).
+ * - Romper: solo el dueño (o un operador en creativo). Explosiones y Wither no lo destruyen (mixins).
  * - Tolvas, vagonetas tolva y tuberías de otros mods (API de Fabric): sin acceso al inventario.
- * - Quitar: llave + agachado, solo dueño u operador. Devuelve el candado.
+ * - Quitar: llave + agachado, SOLO el dueño. Devuelve el candado.
  * - Paquetes falsos: se comprueba distancia, que el bloque siga siendo un cofre, el estado del candado y el formato del código.
  */
 object LockService {
@@ -70,7 +70,7 @@ object LockService {
         PlayerBlockBreakEvents.BEFORE.register { level, player, pos, state, _ ->
             if (state.block !is ChestBlock) return@register true
             val lock = LockManager.lockAt(level, pos) ?: return@register true
-            if (LockManager.isOwnerOrAdmin(player, lock)) return@register true
+            if (LockManager.canBreak(player, lock)) return@register true
             player.displayClientMessage(
                 Component.translatable("cobbleverseplus.lock.cant_break", lock.ownerName).withStyle(ChatFormatting.RED), true,
             )
@@ -271,7 +271,7 @@ object LockService {
     // ---------------------------------------------------------------- Quitar
 
     private fun remove(player: ServerPlayer, level: Level, pos: BlockPos, lock: LockData) {
-        if (!LockManager.isOwnerOrAdmin(player, lock)) {
+        if (!LockManager.isOwner(player, lock)) {
             player.displayClientMessage(
                 Component.translatable("cobbleverseplus.lock.not_owner", lock.ownerName).withStyle(ChatFormatting.RED), true,
             )

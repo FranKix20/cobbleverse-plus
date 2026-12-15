@@ -47,6 +47,13 @@ object LockManager {
         return player.uuid == lock.owner
     }
 
-    /** Dueño u operador del servidor (nivel 2): pueden quitar el candado o romper el cofre. */
-    fun isOwnerOrAdmin(player: Player, lock: LockData): Boolean = player.uuid == lock.owner || player.hasPermissions(2)
+    /** Solo quien puso el candado. La llave no sirve para nadie más, ni siquiera para operadores. */
+    fun isOwner(player: Player, lock: LockData): Boolean = player.uuid == lock.owner
+
+    /**
+     * Romper un cofre con candado: el dueño, o un operador en modo creativo
+     * (para poder limpiar cofres abandonados sin que un op en supervivencia pueda saquear).
+     */
+    fun canBreak(player: Player, lock: LockData): Boolean =
+        isOwner(player, lock) || (player.isCreative && player.hasPermissions(2))
 }

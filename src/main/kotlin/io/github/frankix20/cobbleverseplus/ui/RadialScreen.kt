@@ -74,7 +74,7 @@ class RadialScreen : Screen(Component.translatable("cobbleverseplus.radial.title
         }
         if (PartyTracker.current?.any { it != null } == true) {
             entries += Entry(Component.translatable("cobbleverseplus.advisor.title"), ItemStack(Items.ENCHANTED_BOOK), 0, false) {
-                mc.setScreen(AdvisorScreen(null, 0))
+                mc.setScreen(AdvisorScreen(null, PartyTracker.leadIndex().coerceAtLeast(0)))
             }
         }
         // Objetivo de caza: el Pokémon que estás mirando al abrir el menú

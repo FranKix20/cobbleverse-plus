@@ -95,6 +95,14 @@ object CobblemonBridge {
 
     private fun client(): Any? = if (loaded) Reflect.kotlinObject(CLIENT) else null
 
+    /** Casilla del equipo seleccionada en la barra de Cobblemon (la que sale con R), o null si no se puede leer. */
+    fun selectedSlot(): Int? = try {
+        val storage = Reflect.get(client(), "storage", "clientStorage", "storageManager")
+        (Reflect.get(storage, "selectedSlot", "selectedPokemonSlot", "selected") as? Number)?.toInt()?.takeIf { it in 0..5 }
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Objeto ClientBattle actual (o null fuera de combate). */
     fun battleObject(): Any? = Reflect.get(client(), "battle")
 
