@@ -557,5 +557,6 @@
   "cobbleverseplus.lock.err.far": "Estás demasiado lejos del cofre",
   "cobbleverseplus.lock.err.gone": "El cofre ya no está",
   "cobbleverseplus.lock.err.format": "El código debe tener entre 4 y 8 dígitos",
-  "cobbleverseplus.lock.err.no_item": "Necesitas el candado en la mano"
+  "cobbleverseplus.lock.err.no_item": "Necesitas el candado en la mano",
+  "cobbleverseplus.lock.no_lock": "Este cofre no tiene candado"
 }

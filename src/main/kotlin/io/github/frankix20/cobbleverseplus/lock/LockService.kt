@@ -2,6 +2,7 @@ package io.github.frankix20.cobbleverseplus.lock
 
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents
 import net.fabricmc.fabric.api.event.player.UseBlockCallback
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
 import net.fabricmc.fabric.api.transfer.v1.item.InventoryStorage
@@ -34,7 +35,7 @@ import java.util.UUID
  * Reglas del servidor para los candados. Todo se valida aquí: el cliente solo muestra el teclado.
  *
  * Casos cubiertos:
- * - Abrir: pide código siempre; tras acertar, 5 minutos de acceso libre para ESE jugador y ESE candado.
+ * - Abrir: pide código siempre; tras acertar, 1 minuto de acceso libre para ESE jugador y ESE candado.
  * - Fuerza bruta: 5 intentos fallidos → 30 s de espera (por jugador y candado) + mínimo 250 ms entre intentos.
  * - Cofres dobles: el candado se guarda en ambas mitades; si solo una lo tiene, igual protege a las dos.
  * - Pegar un cofre ajeno al lado para formar uno doble: bloqueado (mixin en ChestBlock).
@@ -44,7 +45,7 @@ import java.util.UUID
  * - Paquetes falsos: se comprueba distancia, que el bloque siga siendo un cofre, el estado del candado y el formato del código.
  */
 object LockService {
-    private const val GRACE_MS = 5 * 60_000L
+    private const val GRACE_MS = 60_000L
     private const val MAX_FAILS = 5
     private const val COOLDOWN_MS = 30_000L
     private const val MIN_INTERVAL_MS = 250L
@@ -58,7 +59,13 @@ object LockService {
     private fun key(player: Player, lock: LockData) = "${player.uuid}|${lock.id}"
 
     fun register() {
-        UseBlockCallback.EVENT.register { player, level, hand, hit -> onUse(player, level, hand, hit.blockPos) }
+        UseBlockCallback.EVENT.register { player, level, hand, hit ->
+            val result = onUse(player, level, hand, hit.blockPos)
+            // En el cliente, Fabric solo envía el clic al servidor si el resultado es SUCCESS.
+            // El cliente nunca decide: cualquier caso que no sea PASS se manda al servidor, que es quien valida
+            // (si el cliente tuviera un dato atrasado, el servidor nunca se enteraría del clic).
+            if (level.isClientSide && result != InteractionResult.PASS) InteractionResult.SUCCESS else result
+        }
 
         PlayerBlockBreakEvents.BEFORE.register { level, player, pos, state, _ ->
             if (state.block !is ChestBlock) return@register true
@@ -67,6 +74,7 @@ object LockService {
             player.displayClientMessage(
                 Component.translatable("cobbleverseplus.lock.cant_break", lock.ownerName).withStyle(ChatFormatting.RED), true,
             )
+            fx(level, pos, 1)
             false
         }
 
@@ -122,14 +130,21 @@ object LockService {
         return when {
             // Quitar candado: llave + agachado
             item is LockKeyItem && player.isShiftKeyDown -> {
-                if (lock == null) return InteractionResult.PASS
+                if (lock == null) {
+                    server?.displayClientMessage(Component.translatable("cobbleverseplus.lock.no_lock").withStyle(ChatFormatting.GRAY), true)
+                    return InteractionResult.SUCCESS
+                }
                 if (server != null) remove(server, level, pos, lock)
                 InteractionResult.SUCCESS
             }
             // Poner candado
             item is LockItem -> {
                 if (lock != null) {
-                    server?.displayClientMessage(Component.translatable("cobbleverseplus.lock.already").withStyle(ChatFormatting.YELLOW), true)
+                    if (server != null) {
+                        server.displayClientMessage(Component.translatable("cobbleverseplus.lock.already").withStyle(ChatFormatting.YELLOW), true)
+                        level.playSound(null, pos, SoundEvents.CHAIN_HIT, SoundSource.BLOCKS, 0.8f, 1.2f)
+                        fx(level, pos, 1)
+                    }
                     InteractionResult.FAIL
                 } else {
                     server?.let { ServerPlayNetworking.send(it, OpenLockPayload(pos, 0, item.color, it.gameProfile.name)) }
@@ -149,6 +164,7 @@ object LockService {
     private fun requestOpen(player: ServerPlayer, level: Level, pos: BlockPos, state: BlockState, lock: LockData) {
         val k = key(player, lock)
         if ((grace[k] ?: 0L) > System.currentTimeMillis()) {
+            fx(level, pos, 2)
             openChest(player, level, pos, state)
             return
         }
@@ -213,6 +229,7 @@ object LockService {
 
         grace[key(player, lock)] = System.currentTimeMillis() + GRACE_MS
         effects(level, pos, LockItems.colorOf(color))
+        fx(level, pos, 0)
         level.playSound(null, pos, SoundEvents.CHAIN_PLACE, SoundSource.BLOCKS, 1f, 0.9f)
         level.playSound(null, pos, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 1f, 1.4f)
         ServerPlayNetworking.send(player, LockResultPayload(pos, 0, 0, "cobbleverseplus.lock.set_ok"))
@@ -233,12 +250,14 @@ object LockService {
             fails.remove(k)
             grace[k] = now + GRACE_MS
             level.playSound(null, pos, SoundEvents.IRON_TRAPDOOR_OPEN, SoundSource.BLOCKS, 0.8f, 1.3f)
+            fx(level, pos, 2)
             ServerPlayNetworking.send(player, LockResultPayload(pos, 0, 0, "cobbleverseplus.lock.open_ok"))
             openChest(player, level, pos, state)
             return
         }
         val count = (fails[k] ?: 0) + 1
         level.playSound(null, pos, SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.BLOCKS, 0.8f, 0.6f)
+        fx(level, pos, 1)
         if (count >= MAX_FAILS) {
             fails.remove(k)
             cooldown[k] = now + COOLDOWN_MS
@@ -257,8 +276,11 @@ object LockService {
                 Component.translatable("cobbleverseplus.lock.not_owner", lock.ownerName).withStyle(ChatFormatting.RED), true,
             )
             level.playSound(null, pos, SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.BLOCKS, 0.8f, 0.6f)
+            fx(level, pos, 1)
             return
         }
+        // Primero la animación (el cliente aún tiene el candado para dibujar cómo cae), luego se quita
+        fx(level, pos, 3)
         for (t in listOfNotNull(pos, LockManager.partnerPos(level, pos))) {
             val holder = level.getBlockEntity(t) as? LockHolder ?: continue
             if (holder.cvpLock?.id == lock.id) {
@@ -274,6 +296,12 @@ object LockService {
     }
 
     // ---------------------------------------------------------------- Utilidades
+
+    private fun fx(level: Level, pos: BlockPos, kind: Int) {
+        val server = level as? ServerLevel ?: return
+        val payload = LockFxPayload(pos, kind)
+        for (p in PlayerLookup.tracking(server, pos)) ServerPlayNetworking.send(p, payload)
+    }
 
     private fun sync(level: Level, pos: BlockPos) {
         val state = level.getBlockState(pos)

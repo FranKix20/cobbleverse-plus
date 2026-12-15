@@ -65,10 +65,30 @@ data class LockResultPayload(val pos: BlockPos, val status: Int, val value: Int,
     }
 }
 
+/**
+ * Servidor → jugadores cercanos: animación del candado.
+ * kind 0 = puesto, 1 = rechazado (código incorrecto, intento de romperlo), 2 = abierto, 3 = quitado.
+ */
+data class LockFxPayload(val pos: BlockPos, val kind: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<LockFxPayload> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<LockFxPayload>(id("lock_fx"))
+        val CODEC: StreamCodec<FriendlyByteBuf, LockFxPayload> = StreamCodec.of(
+            { buf, p ->
+                buf.writeBlockPos(p.pos)
+                buf.writeVarInt(p.kind)
+            },
+            { buf -> LockFxPayload(buf.readBlockPos(), buf.readVarInt()) },
+        )
+    }
+}
+
 object LockNetwork {
     fun registerPayloads() {
         PayloadTypeRegistry.playS2C().register(OpenLockPayload.TYPE, OpenLockPayload.CODEC)
         PayloadTypeRegistry.playS2C().register(LockResultPayload.TYPE, LockResultPayload.CODEC)
+        PayloadTypeRegistry.playS2C().register(LockFxPayload.TYPE, LockFxPayload.CODEC)
         PayloadTypeRegistry.playC2S().register(SubmitCodePayload.TYPE, SubmitCodePayload.CODEC)
     }
 }

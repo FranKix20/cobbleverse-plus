@@ -557,5 +557,6 @@
   "cobbleverseplus.lock.err.far": "You are too far from the chest",
   "cobbleverseplus.lock.err.gone": "The chest is gone",
   "cobbleverseplus.lock.err.format": "The code must be 4 to 8 digits",
-  "cobbleverseplus.lock.err.no_item": "You need the lock in your hand"
+  "cobbleverseplus.lock.err.no_item": "You need the lock in your hand",
+  "cobbleverseplus.lock.no_lock": "This chest has no lock"
 }

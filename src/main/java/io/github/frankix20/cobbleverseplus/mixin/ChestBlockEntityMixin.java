@@ -64,6 +64,8 @@ public abstract class ChestBlockEntityMixin extends RandomizableContainerBlockEn
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = super.getUpdateTag(registries);
         if (cvpLockData != null) tag.put(CVP_KEY, cvpLockData.toTag(false));
+        // Marca fija: un paquete vacío es ignorado por el cliente y el candado quitado seguiría dibujándose.
+        tag.putBoolean("cobbleverseplus_sync", true);
         return tag;
     }
 

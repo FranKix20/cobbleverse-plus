@@ -94,14 +94,14 @@ object InventoryOverlay {
                 Triple<String, String, () -> Unit>("advisor", "minecraft:enchanted_book", { openScreen(AdvisorScreen(screen, 0)) }),
             )
             defs.forEachIndexed { i, (key, icon, action) ->
-                val b = ThemedButton(0, 0, 20, 18, labelProvider = { Component.empty() }, icon = Icons.stack(icon), onClick = action)
+                val b = ThemedButton(0, 0, 18, 18, labelProvider = { Component.empty() }, icon = Icons.stack(icon), onClick = action)
                 b.setTooltip(Tooltip.create(Component.translatable("cobbleverseplus.inv.tab.$key")))
                 buttons.add(b)
                 tabs += b to i
             }
             Filter.entries.forEachIndexed { i, f ->
                 val b = ThemedButton(
-                    0, 0, 20, 18, labelProvider = { Component.empty() },
+                    0, 0, 18, 18, labelProvider = { Component.empty() },
                     accentProvider = { f.color }, selected = { filter == f }, icon = Icons.stack(f.icon),
                     onClick = { filter = if (filter == f) null else f },
                 )
@@ -125,13 +125,19 @@ object InventoryOverlay {
         val left = a.cvpLeftPos()
         val top = a.cvpTopPos()
         val width = a.cvpImageWidth()
+        // Pestañas a la izquierda y filtros a la derecha, sin que se toquen nunca.
+        // Si no caben en una fila (inventario angosto), los filtros pasan a una segunda fila más arriba.
+        val step = 19
+        val tabsEnd = left + w.tabs.size * step
+        val chipsStart = left + width - w.chips.size * step
+        val chipRow = if (w.tabs.isNotEmpty() && chipsStart < tabsEnd + 4) top - 39 else top - 20
         for ((b, i) in w.tabs) {
-            b.x = left + i * 22
+            b.x = left + i * step
             b.y = top - 20
         }
         for ((b, i) in w.chips) {
-            b.x = left + width - (w.chips.size - i) * 21
-            b.y = top - 20
+            b.x = left + width - (w.chips.size - i) * step + 1
+            b.y = chipRow
         }
     }
 
